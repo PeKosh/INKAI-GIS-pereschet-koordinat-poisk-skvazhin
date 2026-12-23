@@ -10,6 +10,7 @@ const $ = (id) => document.getElementById(id);
 /* ---------- Данные ---------- */
 
 const storage = openStorage();
+document.documentElement.dataset.device = storage.phone ? 'phone' : 'computer';
 let base = emptyBase();
 
 // Личный список «Результат» хранится в браузере и в общую базу не попадает.
@@ -213,11 +214,13 @@ function render() {
   $('search').hidden = !filled || !offsets;
   $('manual').hidden = !offsets;
   $('fill').hidden = !filled;
+  $('phone-base').hidden = !filled;
   $('base-export').hidden = !filled;
 
   $('output').hidden = !points.length;
   $('points').replaceChildren(...points.map((point) => pointItem(convertPoint(point))));
 
+  $('common-map').hidden = storage.phone && !mapLink;
   $('map-open').hidden = !mapLink;
   if (mapLink) $('map-open').firstElementChild.href = mapLink;
   $('map-link').value = mapLink;
@@ -240,7 +243,7 @@ function showMissing(numbers) {
   const message = showMessage('', 'error');
   message.append(text, el('div', { className: 'buttons' }, button));
   const update = () => {
-    text.textContent = `Нет в базе: ${left.join(', ')}. Проверьте номера или пополните базу из Excel.`;
+    text.textContent = `Нет в базе: ${left.join(', ')}. Проверьте номера или ${storage.phone ? 'обновите базу из файла' : 'пополните базу из Excel'}.`;
     button.textContent = `Копировать номера, которых нет в базе: ${left.length}`;
   };
   update();
@@ -341,6 +344,55 @@ $('manual-form').addEventListener('submit', (event) => {
   event.target.reset();
 });
 
+/* ---------- Доступ по паролю (только компьютер) ---------- */
+
+let afterAccess = null;
+
+/** Выполняет действие сразу, если доступ открыт, или после верного пароля. */
+function withAccess(action) {
+  if (storage.unlocked()) return action();
+  afterAccess = action;
+  $('access').showModal();
+  $('password').focus();
+}
+
+$('access-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const button = event.target.querySelector('[type=submit]');
+  if (button.disabled) return;
+  button.disabled = true;
+  $('access-error').textContent = '';
+  try {
+    await storage.unlock($('password').value);
+    const action = afterAccess;
+    $('access').close();
+    action?.();
+  } catch (error) {
+    $('access-error').textContent = error.message;
+    $('password').select();
+  } finally {
+    button.disabled = false;
+  }
+});
+$('access-cancel').addEventListener('click', () => $('access').close());
+$('access').addEventListener('close', () => {
+  afterAccess = null;
+  $('password').value = '';
+  $('access-error').textContent = '';
+});
+
+$('settings').querySelector('summary').addEventListener('click', (event) => {
+  if (storage.unlocked()) return;
+  event.preventDefault();
+  if ($('settings').open) $('settings').open = false;
+  else withAccess(() => { $('settings').open = true; });
+});
+$('lock').addEventListener('click', async () => {
+  await storage.lock();
+  $('settings').open = false;
+  toast('Доступ закрыт');
+});
+
 /* ---------- Пополнение базы ---------- */
 
 /** Выполняет действие с базой; ошибку показывает на экране. Возвращает отчёт или null. */
@@ -401,10 +453,7 @@ function conflictsForm(conflicts) {
     el('p', {}, 'В базе остались прежние X и Y. Отметьте скважины, для которых нужно взять значения из файла.'),
     el('ul', { className: 'long-list conflicts' }, ...rows),
     el('div', { className: 'buttons' }, el('button', { type: 'submit', className: 'primary' }, 'Обновить отмеченные'), all));
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const chosen = conflicts.filter((_, i) => boxes[i].checked);
-    if (!chosen.length) return toast('Отметьте хотя бы одну скважину');
+  const update = async (chosen) => {
     const report = await withBase(() => storage.update(chosen), 'Координаты не обновлены.');
     if (!report) return;
     const done = new Set(chosen);
@@ -413,6 +462,12 @@ function conflictsForm(conflicts) {
     else form.remove();
     if (report.stale.length) showMessage(`Не обновлены, их уже изменил кто-то другой: ${report.stale.join(', ')}. Загрузите файл ещё раз.`, 'error');
     toast(`Обновлено: ${wellsCount(report.updated.length)}`);
+  };
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const chosen = conflicts.filter((_, i) => boxes[i].checked);
+    if (!chosen.length) return toast('Отметьте хотя бы одну скважину');
+    withAccess(() => update(chosen));
   });
   return form;
 }
@@ -449,6 +504,11 @@ function showReport(fileName, { added, same, conflicts, twins }, errors, cleaned
 /** Подключает все поля выбора файла данного вида. */
 function onFile(className, handle) {
   for (const input of document.getElementsByClassName(className)) {
+    input.addEventListener('click', (event) => {
+      if (storage.unlocked()) return;
+      event.preventDefault();
+      withAccess(() => input.click());
+    });
     input.addEventListener('change', async () => {
       const [file] = input.files;
       if (file) {
@@ -474,16 +534,37 @@ onFile('excel-input', async (file) => {
   return { wells: wells.map(({ number, x, y }) => ({ number, x, y })), errors, cleaned };
 });
 
-onFile('base-input', async (file) => {
+async function readBaseFile(file) {
   let raw;
   try {
     raw = JSON.parse(await file.text());
   } catch {
     throw new Error('Это не файл базы скважин.');
   }
-  const { wells, offsets, mapLink } = checkBase(raw);
+  return checkBase(raw);
+}
+
+onFile('base-input', async (file) => {
+  const { wells, offsets, mapLink } = await readBaseFile(file);
   return { wells, offsets, mapLink };
 });
+
+// Телефон — справочник: база целиком заменяется файлом с компьютера.
+for (const input of document.getElementsByClassName('phone-input')) {
+  input.addEventListener('change', async () => {
+    const [file] = input.files;
+    if (!file) return;
+    const report = await withBase(async () => {
+      const next = await readBaseFile(file);
+      if (!next.wells.length || !next.offsets) throw new Error('В нём нет скважин или смещений. Сохраните базу на компьютере ещё раз.');
+      const fewer = next.wells.length < base.wells.length;
+      if (fewer && !confirm(`В файле ${wellsCount(next.wells.length)}, а сейчас в телефоне ${wellsCount(base.wells.length)}. Заменить?`)) return { base, report: { kept: true } };
+      return storage.replace(next);
+    }, `Файл «${file.name}» не загружен.`);
+    if (report && !report.kept) toast(`База обновлена: ${wellsCount(base.wells.length)}`);
+    input.value = '';
+  });
+}
 
 $('base-export').addEventListener('click', () =>
   saveFile(`база скважин ${new Date().toLocaleDateString('ru-RU')}.json`, baseToText(base), 'application/json'));
@@ -538,8 +619,6 @@ $('clear').addEventListener('click', () => {
   render();
 });
 
-// На компьютере база лежит в папке, кнопка удаления нужна только на телефоне.
-$('wipe').hidden = !storage.phone;
 $('wipe').addEventListener('click', async () => {
   if (!confirm('Удалить с этого телефона базу скважин, список точек, смещения и ссылку на карту?')) return;
   points = [];
@@ -548,10 +627,12 @@ $('wipe').addEventListener('click', async () => {
   if (await withBase(() => storage.wipe(), 'База не удалена.')) toast('Данные удалены');
 });
 
-$('map-form').addEventListener('submit', async (event) => {
+$('map-form').addEventListener('submit', (event) => {
   event.preventDefault();
   const mapLink = $('map-link').value;
-  if (await withBase(() => storage.settings({ mapLink }), 'Ссылка не сохранена.')) toast(mapLink.trim() ? 'Ссылка сохранена' : 'Ссылка удалена');
+  withAccess(async () => {
+    if (await withBase(() => storage.settings({ mapLink }), 'Ссылка не сохранена.')) toast(mapLink.trim() ? 'Ссылка сохранена' : 'Ссылка удалена');
+  });
 });
 
 /* ---------- Масштаб и перемещение схемы ---------- */

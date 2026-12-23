@@ -24,14 +24,16 @@
   <main>
     <section id="need-wells" class="step" hidden>
       <h2>В базе пока нет скважин</h2>
-      <p>Загрузите выгрузку Excel со столбцами «Скважина», «X» и «Y» или готовый файл базы от коллеги. Скважины сохранятся в программе.</p>
-      <div class="buttons">
+      <p data-only="phone">На компьютере откройте «База и настройки» и нажмите «Сохранить базу в файл». Перенесите файл на телефон и загрузите его здесь.</p>
+      <label class="button primary" data-only="phone">Загрузить файл базы<input class="phone-input" type="file" accept=".json,application/json"></label>
+      <p data-only="computer">Загрузите выгрузку Excel со столбцами «Скважина», «X» и «Y» или готовый файл базы от коллеги. Скважины сохранятся в программе. Понадобится пароль.</p>
+      <div class="buttons" data-only="computer">
         <label class="button primary">Загрузить Excel<input class="excel-input" type="file" accept=".xlsx"></label>
         <label class="button">Загрузить файл базы<input class="base-input" type="file" accept=".json,application/json"></label>
       </div>
     </section>
 
-    <section id="need-offsets" class="step" hidden>
+    <section id="need-offsets" class="step" data-only="computer" hidden>
       <h2>Не заданы смещения местной системы</h2>
       <p>Без них широту и долготу не рассчитать. Загрузите файл базы от коллеги, смещения есть в нём, или введите два числа в разделе «База и настройки».</p>
       <label class="button primary">Загрузить файл базы<input class="base-input" type="file" accept=".json,application/json"></label>
@@ -47,7 +49,7 @@
       <div id="suggestions" aria-label="Подходящие номера"></div>
     </form>
 
-    <div id="fill" hidden>
+    <div id="fill" data-only="computer" hidden>
       <label class="button">Пополнить базу из Excel<input class="excel-input" type="file" accept=".xlsx"></label>
       <span class="hint">Добавятся только скважины, которых ещё нет в базе.</span>
     </div>
@@ -107,7 +109,7 @@
         <section id="common-map" aria-labelledby="map-title">
           <h2 id="map-title">Общая карта в Google</h2>
           <p id="map-open" hidden><a class="button primary" target="_blank" rel="noopener noreferrer">Открыть общую карту</a></p>
-          <details id="map-setup">
+          <details id="map-setup" data-only="computer">
             <summary>Как создать или обновить карту</summary>
             <ol>
               <li>Сохраните список в KML кнопкой выше.</li>
@@ -124,7 +126,12 @@
       </div>
     </div>
 
-    <details id="settings">
+    <div id="phone-base" data-only="phone" hidden>
+      <label class="button">Обновить базу из файла<input class="phone-input" type="file" accept=".json,application/json"></label>
+      <button id="wipe" class="quiet danger" type="button">Удалить базу с телефона</button>
+    </div>
+
+    <details id="settings" data-only="computer">
       <summary>База и настройки</summary>
       <div class="data-grid">
         <section>
@@ -144,9 +151,23 @@
           </form>
         </section>
       </div>
-      <button id="wipe" class="danger" type="button">Удалить все данные с этого телефона</button>
+      <button id="lock" type="button">Закрыть доступ</button>
     </details>
   </main>
+
+  <dialog id="access" aria-labelledby="access-title">
+    <form id="access-form">
+      <h2 id="access-title">Введите пароль</h2>
+      <p>Он нужен, чтобы менять базу и настройки. Поиск работает без пароля.</p>
+      <!-- Не type="password": иначе браузер предложит сохранить пароль и откроет доступ всем. -->
+      <label>Пароль<input id="password" class="secret" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+      <p id="access-error" class="problem" role="alert"></p>
+      <div class="buttons">
+        <button class="primary" type="submit">Открыть доступ</button>
+        <button id="access-cancel" class="quiet" type="button">Отмена</button>
+      </div>
+    </form>
+  </dialog>
 
   <div id="toast" role="status"></div>
   <noscript>Для работы приложения включите JavaScript.</noscript>

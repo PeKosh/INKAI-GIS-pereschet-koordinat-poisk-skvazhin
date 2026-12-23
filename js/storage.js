@@ -1,21 +1,29 @@
 // Где лежит база: на компьютере — в папке программы (через server.mjs), на телефоне — в памяти приложения.
-// Оба варианта умеют: read(), merge(), update(), settings(); каждый возвращает { base, report }.
-import { changeSettings, checkBase, emptyBase, mergeIntoBase, updateInBase } from './base.js';
+// Компьютер: read(), merge(), update(), settings() возвращают { base, report }; менять базу можно после unlock(пароль).
+// Телефон — справочник: read(), replace() — заменить базу файлом с компьютера, wipe() — удалить.
+import { checkBase, emptyBase } from './base.js';
 
 function folderStore() {
   let revision = '';
   let current = null;
+  let token = ''; // пропуск после верного пароля; живёт, пока открыто окно
 
-  async function call(path, body) {
+  async function send(path, body) {
     let response;
     try {
-      response = await fetch(path, body && { method: 'POST', body: JSON.stringify(body) });
+      response = await fetch(path, body && { method: 'POST', headers: { 'X-Access': token }, body: JSON.stringify(body) });
     } catch {
       throw new Error('Программа остановлена. Закройте это окно и запустите её снова.');
     }
-    if (response.status === 204) return { base: current };
+    if (response.status === 204) return null;
     const result = await response.json();
+    if (result.locked && !response.ok) token = '';
     if (!response.ok) throw new Error(result.error);
+    return result;
+  }
+  async function call(path, body) {
+    const result = await send(path, body);
+    if (!result) return { base: current };
     ({ base: current, revision } = result);
     return result;
   }
@@ -37,6 +45,12 @@ function folderStore() {
     merge: (data) => call('api/merge', data),
     update: (updates) => call('api/update', { updates }),
     settings: (settings) => call('api/settings', settings),
+    unlocked: () => token !== '',
+    unlock: async (password) => ({ token } = await send('api/unlock', { password })),
+    lock: async () => {
+      await send('api/lock', {}).catch(() => {});
+      token = '';
+    },
   };
 }
 
@@ -83,9 +97,7 @@ function phoneStore() {
   return {
     phone: true,
     read: () => run(),
-    merge: (data) => change((base) => mergeIntoBase(base, data)),
-    update: (updates) => change((base) => updateInBase(base, updates)),
-    settings: (settings) => change((base) => changeSettings(base, settings)),
+    replace: (next) => change(() => ({ base: checkBase(next) })),
     wipe: () => change(() => ({ base: emptyBase() })),
   };
 }
