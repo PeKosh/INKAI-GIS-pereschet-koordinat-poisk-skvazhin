@@ -1,0 +1,17 @@
+{
+  "name": "Координаты скважин",
+  "short_name": "Скважины",
+  "description": "Пересчёт местных координат скважин в широту и долготу WGS-84",
+  "lang": "ru",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#e6efdf",
+  "theme_color": "#e6efdf",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

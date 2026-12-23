@@ -1,0 +1,119 @@
+// Схема точек без подложки: лист с сеткой СК-42, север вверху, масштаб по осям одинаковый.
+
+/** Круглый шаг (1, 2, 5 × 10^k), не меньше данного. */
+export function niceStep(value) {
+  const power = 10 ** Math.floor(Math.log10(value));
+  return [1, 2, 5, 10].map((m) => m * power).find((step) => step >= value * (1 - 1e-9));
+}
+
+/** Вид, в который помещаются все точки: { cx, cy, scale } — центр в метрах и точек экрана на метр. */
+export function fitView(points, width, height) {
+  const xs = points.map((p) => p.ck42.x);
+  const ys = points.map((p) => p.ck42.y);
+  const min = (list) => list.reduce((a, b) => Math.min(a, b));
+  const max = (list) => list.reduce((a, b) => Math.max(a, b));
+  const spanNorth = Math.max(max(xs) - min(xs), 20);
+  const spanEast = Math.max(max(ys) - min(ys), 20);
+  return {
+    cx: (max(xs) + min(xs)) / 2,
+    cy: (max(ys) + min(ys)) / 2,
+    scale: Math.min((height * 0.72) / spanNorth, (width * 0.6) / spanEast),
+  };
+}
+
+/** Экранные координаты точки: восток вправо, север вверх. */
+export const project = ({ x, y }, view, width, height) => ({
+  left: width / 2 + (y - view.cy) * view.scale,
+  top: height / 2 - (x - view.cx) * view.scale,
+});
+
+const FONT = 13;
+const SIDES = [
+  { anchor: 'start', dx: 11, dy: 4.5 },
+  { anchor: 'end', dx: -11, dy: 4.5 },
+  { anchor: 'middle', dx: 0, dy: -13 },
+  { anchor: 'middle', dx: 0, dy: 23 },
+];
+
+/** Расставляет подписи без наложений; не поместившимся ставит label: null. */
+export function placeLabels(points, view, width, height) {
+  const spots = points.map((p) => project(p.ck42, view, width, height));
+  const visible = (s) => s.left > 0 && s.left < width && s.top > 0 && s.top < height;
+  const boxes = spots.filter(visible).map((s) => [s.left - 7, s.top - 7, s.left + 7, s.top + 7]);
+  return points.map((point, i) => {
+    const spot = spots[i];
+    if (!visible(spot)) return { point, ...spot, visible: false, label: null };
+    const w = point.number.length * FONT * 0.6;
+    for (const side of SIDES) {
+      const x = spot.left + side.dx;
+      const y = spot.top + side.dy;
+      const left = side.anchor === 'start' ? x : side.anchor === 'end' ? x - w : x - w / 2;
+      const box = [left, y - FONT, left + w, y + 4];
+      const inside = box[0] >= 2 && box[2] <= width - 2 && box[1] >= 2 && box[3] <= height - 2;
+      if (inside && boxes.every((b) => box[2] < b[0] || box[0] > b[2] || box[3] < b[1] || box[1] > b[3])) {
+        boxes.push(box);
+        return { point, ...spot, visible: true, label: { x, y, anchor: side.anchor } };
+      }
+    }
+    return { point, ...spot, visible: true, label: null };
+  });
+}
+
+const SVG = 'http://www.w3.org/2000/svg';
+function node(name, attributes, text) {
+  const element = document.createElementNS(SVG, name);
+  for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value);
+  if (text !== undefined) element.textContent = text;
+  return element;
+}
+
+/** Рисует схему внутри svg. Возвращает число неподписанных видимых точек. */
+export function drawScheme(svg, points, view, { selected, onSelect }) {
+  const { width, height } = svg.getBoundingClientRect();
+  svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
+  svg.replaceChildren();
+  if (!width || !points.length) return 0;
+
+  const step = niceStep(90 / view.scale);
+  const digits = Math.max(0, -Math.floor(Math.log10(step)));
+  const grid = node('g', { class: 'grid' });
+  const west = view.cy - width / 2 / view.scale;
+  const south = view.cx - height / 2 / view.scale;
+  for (let k = Math.ceil(west / step); k * step < west + width / view.scale; k++) {
+    const { left } = project({ x: view.cx, y: k * step }, view, width, height);
+    grid.append(node('line', { x1: left, x2: left, y1: 0, y2: height }));
+    if (left < width - 90 && left > 74) grid.append(node('text', { x: left + 4, y: height - 6 }, (k * step).toFixed(digits)));
+  }
+  for (let k = Math.ceil(south / step); k * step < south + height / view.scale; k++) {
+    const { top } = project({ x: k * step, y: view.cy }, view, width, height);
+    grid.append(node('line', { x1: 0, x2: width, y1: top, y2: top }));
+    if (top > 16 && top < height - 24) grid.append(node('text', { x: 4, y: top - 4 }, (k * step).toFixed(digits)));
+  }
+  svg.append(grid);
+
+  // Выбранная точка первой получает место для подписи и рисуется поверх остальных.
+  const ordered = [...points].sort((a, b) => (b.id === selected) - (a.id === selected));
+  const places = placeLabels(ordered, view, width, height);
+  for (const { point, left, top, visible, label } of [...places].reverse()) {
+    if (!visible) continue;
+    const mark = node('g', { class: point.id === selected ? 'well selected' : 'well' });
+    mark.append(node('title', {}, point.number));
+    mark.append(node('circle', { class: 'touch', cx: left, cy: top, r: 18 }));
+    mark.append(node('circle', { class: 'ring', cx: left, cy: top, r: 6 }), node('circle', { class: 'dot', cx: left, cy: top, r: 1.8 }));
+    if (label) mark.append(node('text', { x: label.x, y: label.y, 'text-anchor': label.anchor }, point.number));
+    mark.addEventListener('click', () => onSelect(point.id));
+    svg.append(mark);
+  }
+
+  const bar = niceStep(60 / view.scale);
+  const length = bar * view.scale;
+  const x = width - 14 - length;
+  const scale = node('g', { class: 'scale' });
+  scale.append(
+    node('rect', { x: x - 8, y: 8, width: length + 16, height: 30 }),
+    node('path', { d: `M${x} 26v6h${length}v-6` }),
+    node('text', { x: x + length / 2, y: 23, 'text-anchor': 'middle' }, bar >= 1000 ? `${bar / 1000} км` : `${bar} м`),
+  );
+  svg.append(scale);
+  return places.filter((place) => place.visible && !place.label).length;
+}

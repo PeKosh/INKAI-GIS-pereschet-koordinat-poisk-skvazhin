@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <!-- Страница может обращаться только к своему адресу: данные никуда не уходят. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#e6efdf">
+  <title>Координаты скважин</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body class="loading">
+  <header>
+    <h1>Координаты скважин</h1>
+    <p id="base-status"></p>
+    <button id="install" type="button" hidden>Установить на телефон</button>
+  </header>
+
+  <main>
+    <section id="need-wells" class="step" hidden>
+      <h2>В базе пока нет скважин</h2>
+      <p>Загрузите выгрузку Excel со столбцами «Скважина», «X» и «Y» или готовый файл базы от коллеги. Скважины сохранятся в программе.</p>
+      <div class="buttons">
+        <label class="button primary">Загрузить Excel<input class="excel-input" type="file" accept=".xlsx"></label>
+        <label class="button">Загрузить файл базы<input class="base-input" type="file" accept=".json,application/json"></label>
+      </div>
+    </section>
+
+    <section id="need-offsets" class="step" hidden>
+      <h2>Не заданы смещения местной системы</h2>
+      <p>Без них широту и долготу не рассчитать. Загрузите файл базы от коллеги, смещения есть в нём, или введите два числа в разделе «База и настройки».</p>
+      <label class="button primary">Загрузить файл базы<input class="base-input" type="file" accept=".json,application/json"></label>
+    </section>
+
+    <form id="search" hidden>
+      <label for="query">Номер скважины</label>
+      <div class="search-line">
+        <textarea id="query" rows="1" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="query-hint"></textarea>
+        <button class="primary" type="submit">Найти</button>
+      </div>
+      <p id="query-hint" class="hint">Номер пишется без пробелов. Несколько номеров вводите через запятую или вставьте столбцом из Excel.</p>
+      <div id="suggestions" aria-label="Подходящие номера"></div>
+    </form>
+
+    <div id="fill" hidden>
+      <label class="button">Пополнить базу из Excel<input class="excel-input" type="file" accept=".xlsx"></label>
+      <span class="hint">Добавятся только скважины, которых ещё нет в базе.</span>
+    </div>
+
+    <details id="manual">
+      <summary>Ввести координаты вручную</summary>
+      <form id="manual-form">
+        <label>Номер скважины<input id="manual-number" autocomplete="off" required></label>
+        <label>Местный X (север)<input id="manual-x" inputmode="decimal" autocomplete="off" required></label>
+        <label>Местный Y (восток)<input id="manual-y" inputmode="decimal" autocomplete="off" required></label>
+        <button class="primary" type="submit">Пересчитать</button>
+      </form>
+    </details>
+
+    <div id="messages" role="status"></div>
+
+    <section id="report" aria-labelledby="report-title" hidden>
+      <div class="section-head">
+        <h2 id="report-title">Файл загружен в базу</h2>
+        <button id="report-close" class="quiet" type="button">Закрыть</button>
+      </div>
+      <div id="report-body"></div>
+    </section>
+
+    <div id="output" hidden>
+      <section id="results" aria-labelledby="results-title">
+        <div class="section-head">
+          <h2 id="results-title">Результат</h2>
+          <div class="buttons">
+            <button id="copy-list" type="button">Копировать список</button>
+            <button id="clear" class="quiet" type="button">Очистить список</button>
+          </div>
+        </div>
+        <ul id="points"></ul>
+        <div class="export">
+          <h3>Сохранить список</h3>
+          <button data-export="xlsx" type="button">Excel</button>
+          <button data-export="kml" type="button">KML</button>
+          <button data-export="gpx" type="button">GPX</button>
+        </div>
+      </section>
+
+      <div class="aside">
+        <section aria-labelledby="scheme-title">
+          <div class="section-head">
+            <h2 id="scheme-title">Схема, СК-42</h2>
+            <div class="zoom">
+              <button id="zoom-out" type="button" aria-label="Отдалить">−</button>
+              <button id="zoom-in" type="button" aria-label="Приблизить">+</button>
+              <button id="zoom-fit" type="button">Все точки</button>
+            </div>
+          </div>
+          <div class="sheet"><svg id="scheme" role="img" aria-label="Схема расположения скважин, север вверху"></svg></div>
+          <p id="scheme-note" class="hint"></p>
+        </section>
+
+        <section id="common-map" aria-labelledby="map-title">
+          <h2 id="map-title">Общая карта в Google</h2>
+          <p id="map-open" hidden><a class="button primary" target="_blank" rel="noopener noreferrer">Открыть общую карту</a></p>
+          <details id="map-setup">
+            <summary>Как создать или обновить карту</summary>
+            <ol>
+              <li>Сохраните список в KML кнопкой выше.</li>
+              <li>Откройте <a href="https://www.google.com/maps/d/" target="_blank" rel="noopener noreferrer">«Мои карты» Google</a>, создайте карту и импортируйте файл.</li>
+              <li>Откройте доступ только нужным людям и скопируйте ссылку на карту.</li>
+              <li>Вставьте ссылку сюда.</li>
+            </ol>
+            <form id="map-form">
+              <label>Ссылка на карту<input id="map-link" inputmode="url" autocomplete="off" placeholder="https://www.google.com/maps/d/…"></label>
+              <button type="submit">Сохранить ссылку</button>
+            </form>
+          </details>
+        </section>
+      </div>
+    </div>
+
+    <details id="settings">
+      <summary>База и настройки</summary>
+      <div class="data-grid">
+        <section>
+          <h3>Файл базы</h3>
+          <p>В нём все скважины, смещения и ссылка на общую карту. Он нужен, чтобы перенести базу на телефон, флешку или передать коллеге.</p>
+          <div class="buttons">
+            <button id="base-export" type="button">Сохранить базу в файл</button>
+            <label class="button">Пополнить из файла базы<input class="base-input" type="file" accept=".json,application/json"></label>
+          </div>
+        </section>
+        <section>
+          <h3>Смещения местной системы</h3>
+          <form id="offsets-form">
+            <label>Прибавить к X<input id="offset-x" inputmode="decimal" autocomplete="off" required></label>
+            <label>Прибавить к Y<input id="offset-y" inputmode="decimal" autocomplete="off" required></label>
+            <button type="submit">Сохранить смещения</button>
+          </form>
+        </section>
+      </div>
+      <button id="wipe" class="danger" type="button">Удалить все данные с этого телефона</button>
+    </details>
+  </main>
+
+  <div id="toast" role="status"></div>
+  <noscript>Для работы приложения включите JavaScript.</noscript>
+</body>
+</html>
