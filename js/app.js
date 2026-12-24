@@ -297,7 +297,7 @@ function pointItem(point) {
       el('div', { className: 'buttons' }, mapsButton(point), copyValue(), copyNumber));
   }
   if (storage.phone && !point.problem) {
-    panel.querySelector('.buttons').append(el('button', { type: 'button', onclick: () => openGps(point) }, 'Дойти по GPS'));
+    panel.querySelector('.buttons').append(el('button', { type: 'button', onclick: () => openGps(point) }, 'Навигация по GPS'));
   }
   if (base.wells.length) {
     const opened = near.id === point.id;
@@ -462,6 +462,8 @@ $('locate').addEventListener('click', () => {
   if (!full()) $('scheme-title').scrollIntoView({ block: 'start' });
 });
 
+$('to-scheme').addEventListener('click', () => $('scheme-title').scrollIntoView({ block: 'start' }));
+
 function renderPoints() {
   $('points').replaceChildren(...points.map((point) => pointItem(convertPoint(point))));
   $('copy-list').textContent = `Копировать список: ${tab.list}`;
@@ -487,6 +489,7 @@ function render() {
   $('base-export').hidden = !filled;
 
   $('output').hidden = !points.length;
+  $('to-scheme').hidden = points.length < 2 || !goodPoints().length;
   renderPoints();
 
   $('common-map').hidden = storage.phone && !mapLink;

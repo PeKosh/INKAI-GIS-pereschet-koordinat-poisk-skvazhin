@@ -126,6 +126,9 @@ summary { min-height: 2.75rem; padding: .6rem 0; color: var(--water); cursor: po
 #output { display: grid; gap: calc(var(--gap) * 1.4); }
 .aside { display: grid; gap: calc(var(--gap) * 1.4); align-content: start; }
 .section-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .5rem; }
+/* Кнопка остаётся вверху экрана, пока листают список. */
+#to-scheme { position: sticky; top: max(.5rem, env(safe-area-inset-top)); z-index: 2; width: 100%; margin-bottom: .6rem; box-shadow: 0 0 0 .3rem var(--ground); }
+#to-scheme:not([hidden]) ~ #points .point { scroll-margin-top: calc(4.25rem + env(safe-area-inset-top)); }
 #points { display: grid; gap: .6rem; padding: 0; list-style: none; }
 .point { padding: .9rem 1rem; border: 2px solid transparent; border-radius: .3rem; background: var(--paper); scroll-margin: 1rem; }
 .point.selected { border-color: var(--contour); }
@@ -146,7 +149,7 @@ summary { min-height: 2.75rem; padding: .6rem 0; color: var(--water); cursor: po
 .export { margin-top: 1rem; }
 .export h3 { margin-right: .5rem; font-weight: 400; }
 
-/* Дойти по GPS */
+/* Навигация по GPS */
 #gps { text-align: center; }
 #gps h2 { overflow-wrap: anywhere; }
 #gps-distance { margin-top: .5rem; font-size: 3.25rem; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
@@ -250,6 +253,7 @@ dialog::backdrop { background: rgb(20 38 46 / .5); }
 @media (min-width: 62rem) {
   #output { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: start; }
   .aside { position: sticky; top: 1rem; }
+  #to-scheme { display: none; } /* схема и так рядом со списком */
 }
 @media (max-width: 40rem) {
   #base-status { order: 1; flex-basis: 100%; }
