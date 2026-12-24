@@ -3,7 +3,7 @@ import { convertLocal, formatDegrees, formatMeters, parseNumber, wayTo, wgs84ToC
 import {
   androidPointLink, coordinatesText, googleLink, listHtml, listText, tableHtml, toGpx, toKml, toXlsx,
 } from './export.js';
-import { distanceText, facing, gpsNote, isStale, setupGps, trackDevice } from './gps.js';
+import { compassNote, distanceText, facing, gpsNote, isStale, setupCompass, setupGps, trackDevice, turnLetters } from './gps.js';
 import { drawMe, drawScheme, fitView, followView, pinchView } from './scheme.js';
 import { openStorage } from './storage.js';
 import {
@@ -257,7 +257,8 @@ function nearPanel(point) {
   return panel;
 }
 
-const openGps = setupGps($);
+const openCompass = setupCompass($);
+const openGps = setupGps($, openCompass);
 
 function pointItem(point) {
   const remove = el('button', { type: 'button', className: 'quiet', onclick: () => {
@@ -329,9 +330,15 @@ function renderScheme() {
   drawMe(svg, drawnView, me, targetPoint(shown).ck42);
   svg.classList.toggle('zoomed', view !== null || following());
   if (tracker) showWay(shown);
+  const { turn = 0 } = drawnView;
+  const side = !turn ? 'Север вверху.' : following() ? 'Вверху то, куда вы смотрите или идёте.' : 'Стрелка с буквой С показывает на север.';
+  svg.setAttribute('aria-label', `Схема расположения скважин. ${side}`);
+  $('north').hidden = !tracker;
+  turnLetters($('north-needle'), turn);
+  $('north').setAttribute('aria-label', !turn && following() ? 'Повернуть схему туда, куда вы смотрите' : 'Повернуть схему севером вверх');
   $('scheme-note').textContent = hiddenLabels
-    ? `Не поместились подписи: ${hiddenLabels}. Приблизьте схему или нажмите на точку.`
-    : `Север вверху. Нажмите на точку, ${tracker ? 'чтобы идти к ней' : full() ? 'чтобы выбрать её' : 'чтобы найти её в списке'}.`;
+    ? `${side} Не поместились подписи: ${hiddenLabels}. Приблизьте схему или нажмите на точку.`
+    : `${side} Нажмите на точку, ${tracker ? 'чтобы идти к ней' : full() ? 'чтобы выбрать её' : 'чтобы найти её в списке'}.`;
 }
 
 /* ---------- «Где я»: место телефона на схеме ---------- */
@@ -339,6 +346,7 @@ function renderScheme() {
 let tracker = null; // слежение за GPS и компасом; null — выключено
 let me = null; // человек, как он сейчас нарисован: { x, y, accuracy, heading, stale }, X и Y в СК-42
 let follow = false; // схема движется вместе с человеком
+let headUp = true; // вверху схемы то, куда человек смотрит; false — север
 let followScale = null; // масштаб, выбранный кнопками; null — подбирается по расстоянию до скважины
 let moving = false;
 let drawnView = null;
@@ -366,7 +374,7 @@ function targetPoint(shown) {
 
 function currentView(shown = goodPoints()) {
   const { width, height } = scheme.getBoundingClientRect();
-  return following() ? followView(me, targetPoint(shown).ck42, width, height, followScale) : view ?? fitView(shown, width, height);
+  return following() ? followView(me, targetPoint(shown).ck42, width, height, followScale, headUp ? me.heading ?? 0 : 0) : view ?? fitView(shown, width, height);
 }
 
 function showLocate() {
@@ -383,6 +391,7 @@ function stopLocate() {
   tracker = me = drawnMe = view = null;
   frame = 0;
   follow = false;
+  $('scheme-compass').hidden = $('north').hidden = true;
   showLocate();
 }
 
@@ -397,7 +406,20 @@ function showWay(shown) {
   parts.push(gpsNote(tracker.state, way));
   const text = parts.filter(Boolean).join(' ');
   if ($('scheme-me').textContent !== text) $('scheme-me').textContent = text;
+  const note = compassNote(tracker.state, facing(tracker.state, moving));
+  $('scheme-compass').hidden = !place || !note.broken;
+  if (note.broken) $('scheme-compass').firstElementChild.textContent = note.text;
 }
+$('scheme-compass').lastElementChild.addEventListener('click', () => openCompass(tracker));
+
+$('north').addEventListener('click', () => {
+  if (following()) headUp = !headUp;
+  else view = { ...currentView(), turn: 0 };
+  renderScheme();
+});
+
+/** Разница направлений, от −180 до 180 градусов. */
+const between = (from, to) => ((((to - from) % 360) + 540) % 360) - 180;
 
 const SMOOTH = 120; // мс: за треть секунды стрелка плавно доходит до нового места
 const MANY_POINTS = 100; // длинный список перерисовывать на каждый кадр тяжело: схема сдвигается сразу
@@ -421,7 +443,7 @@ function moveMe(time) {
     const passed = time - frameTime < 100 ? time - frameTime : 16; // после паузы начинаем плавно, а не рывком
     const part = 1 - Math.exp(-passed / SMOOTH);
     const near = (from, to, limit) => (Math.abs(to - from) < limit ? to : from + (to - from) * part);
-    const turn = face.heading === null || first || me.heading === null ? null : ((((face.heading - me.heading) % 360) + 540) % 360) - 180;
+    const turn = face.heading === null || first || me.heading === null ? null : between(me.heading, face.heading);
     me = {
       x: jump ? spot.x : near(me.x, spot.x, 0.01),
       y: jump ? spot.y : near(me.y, spot.y, 0.01),
@@ -434,8 +456,9 @@ function moveMe(time) {
   frameTime = time;
 
   const shift = me && drawnMe ? Math.hypot(me.x - drawnMe.x, me.y - drawnMe.y) * drawnView.scale : Infinity;
+  const turned = follow && me && drawnView ? Math.abs(between(drawnView.turn ?? 0, headUp ? me.heading ?? 0 : 0)) : 0;
   if (pressing) settled = settled && !follow;
-  else if (follow && me && shift > 0.3) renderScheme();
+  else if (follow && me && (shift > 0.3 || turned >= (settled ? 0.5 : shown.length > MANY_POINTS ? 4 : 1))) renderScheme();
   else drawMe(scheme, drawnView, me, targetPoint(shown).ck42);
   if (!settled) nextFrame();
 }
@@ -449,7 +472,7 @@ $('locate').addEventListener('click', () => {
     stopLocate();
     return renderScheme();
   }
-  follow = true;
+  follow = headUp = true;
   followScale = null;
   if (!tracker) {
     tracker = trackDevice(() => {
@@ -1033,7 +1056,8 @@ addEventListener('pointermove', (event) => {
     follow = false;
     showLocate();
   }
-  view = { ...drag.view, cy: drag.view.cy - right / drag.view.scale, cx: drag.view.cx + down / drag.view.scale };
+  const { width, height } = scheme.getBoundingClientRect();
+  view = pinchView(drag.view, { left: 0, top: 0 }, { left: right, top: down }, drag.view.scale, width, height);
   renderScheme();
 });
 for (const name of ['pointerup', 'pointercancel']) {

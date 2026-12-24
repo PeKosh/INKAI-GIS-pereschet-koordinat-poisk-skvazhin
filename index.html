@@ -107,7 +107,11 @@
               <button id="locate" data-only="phone" type="button" aria-pressed="false">Где я</button>
             </div>
           </div>
-          <div class="sheet"><svg id="scheme" role="img" aria-label="Схема расположения скважин, север вверху"></svg></div>
+          <div id="scheme-compass" hidden><p class="warning"></p><button type="button">Включить компас</button></div>
+          <div class="sheet">
+            <svg id="scheme" role="img" aria-label="Схема расположения скважин, север вверху"></svg>
+            <button id="north" type="button" hidden><svg viewBox="-22 -22 44 44" aria-hidden="true"><g id="north-needle"><path class="tip" d="M0 -7L6 5H-6Z"/><path d="M-6 5H6L0 17Z"/><text x="0" y="-13">С</text></g></svg></button>
+          </div>
           <p id="scheme-me" hidden></p>
           <p id="scheme-note" class="hint"></p>
         </section>
@@ -180,15 +184,40 @@
     <div id="gps-found" hidden>
       <p id="gps-distance"></p>
       <p id="gps-direction"></p>
-      <svg viewBox="-60 -60 120 120" aria-hidden="true">
+      <svg id="gps-dial" viewBox="-80 -80 160 160" aria-hidden="true">
         <circle r="56"/>
+        <g id="gps-letters"><text class="north" x="0" y="-68">С</text><text x="68" y="0">В</text><text x="0" y="68">Ю</text><text x="-68" y="0">З</text></g>
         <path id="gps-arrow" d="M0 -46L27 34L0 19L-27 34Z"/>
       </svg>
       <p id="gps-accuracy"></p>
       <p id="gps-compass" class="hint"></p>
+      <button id="gps-compass-open" type="button" hidden>Включить компас</button>
     </div>
     <p id="gps-note" role="status"></p>
     <button id="gps-close" type="button">Закрыть</button>
+  </dialog>
+
+  <dialog id="compass" data-only="phone" aria-labelledby="compass-title">
+    <h2 id="compass-title">Компас</h2>
+    <p id="compass-state" role="status"></p>
+    <button id="compass-ask" class="primary" type="button" hidden>Разрешить компас</button>
+    <ol id="compass-iphone" hidden>
+      <li>Телефон не спросил разрешения? Закройте WellNavi совсем, откройте снова, нажмите «Где я» и согласитесь.</li>
+      <li>В настройках iPhone включите: Конфиденциальность и безопасность → Службы геолокации → Системные службы → Калибровка компаса.</li>
+    </ol>
+    <ol id="compass-android" hidden>
+      <li>Открывайте WellNavi со значка или в Chrome, а не внутри Telegram или WhatsApp.</li>
+      <li>В Chrome: меню ⋮ → Настройки → Настройки сайтов → Датчики движения → разрешить.</li>
+      <li>В некоторых телефонах компаса нет. Тогда идите прямо: направление определится по движению.</li>
+    </ol>
+    <p>Отойдите от железа и машины и покрутите телефон восьмёркой.</p>
+    <details>
+      <summary>Проверка компаса</summary>
+      <dl id="compass-facts" class="facts"></dl>
+      <p id="compass-agent" class="hint"></p>
+      <p class="hint">Не помогло? Пришлите снимок этого окна. Вашего места и номеров скважин здесь нет.</p>
+    </details>
+    <button id="compass-close" type="button">Закрыть</button>
   </dialog>
 
   <dialog id="about" aria-labelledby="about-title">
@@ -198,7 +227,7 @@
     <dl class="facts">
       <!-- Год и версию записывает «npm run version»: версия берётся из package.json. -->
       <div><dt>Год сборки</dt><dd id="build-year">2026</dd></div>
-      <div><dt>Версия</dt><dd id="app-version">1.11</dd></div>
+      <div><dt>Версия</dt><dd id="app-version">1.12</dd></div>
       <div><dt>База</dt><dd id="about-base"></dd></div>
     </dl>
     <div class="buttons">

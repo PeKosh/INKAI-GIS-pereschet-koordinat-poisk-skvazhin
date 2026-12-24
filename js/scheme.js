@@ -1,4 +1,5 @@
-// Схема точек без подложки: лист с сеткой СК-42, север вверху, масштаб по осям одинаковый.
+// Схема точек без подложки: лист с сеткой СК-42, масштаб по осям одинаковый.
+// Вид: { cx, cy, scale, turn }. turn — какая сторона вверху, в градусах от севера; нет или 0 — север.
 
 /** Круглый шаг (1, 2, 5 × 10^k), не меньше данного. */
 export function niceStep(value) {
@@ -21,26 +22,36 @@ export function fitView(points, width, height) {
   };
 }
 
-/** Вид после жеста двумя пальцами: место, что было под серединой from, окажется под to. Координаты — внутри схемы. */
+/** Вид после жеста: место, что было под from, окажется под to. Координаты — внутри схемы. */
 export function pinchView(view, from, to, scale, width, height) {
-  const x = view.cx - (from.top - height / 2) / view.scale;
-  const y = view.cy + (from.left - width / 2) / view.scale;
-  return { cx: x + (to.top - height / 2) / scale, cy: y - (to.left - width / 2) / scale, scale };
+  const spot = unproject(from, view, width, height);
+  const away = unproject(to, { cx: 0, cy: 0, scale, turn: view.turn }, width, height);
+  return { cx: spot.x - away.x, cy: spot.y - away.y, scale, turn: view.turn };
 }
 
 const MIN_RADIUS = 25; // метры: ближе GPS дрожит, и схема прыгала бы
 
 /** Вид «Где я»: человек в центре, target (СК-42, может не быть) помещается. scale — масштаб, выбранный кнопками. */
-export function followView(me, target, width, height, scale) {
+export function followView(me, target, width, height, scale, turn = 0) {
   const radius = Math.max(target ? Math.hypot(target.x - me.x, target.y - me.y) : 0, MIN_RADIUS);
-  return { cx: me.x, cy: me.y, scale: scale ?? (Math.min(width, height) * 0.38) / radius };
+  return { cx: me.x, cy: me.y, scale: scale ?? (Math.min(width, height) * 0.38) / radius, turn };
 }
 
-/** Экранные координаты точки: восток вправо, север вверх. */
-export const project = ({ x, y }, view, width, height) => ({
-  left: width / 2 + (y - view.cy) * view.scale,
-  top: height / 2 - (x - view.cx) * view.scale,
-});
+const turnOf = ({ turn = 0 }) => [Math.sin((turn * Math.PI) / 180), Math.cos((turn * Math.PI) / 180)];
+
+/** Экранные координаты точки: без поворота восток вправо, север вверх. */
+export function project({ x, y }, view, width, height) {
+  const [sin, cos] = turnOf(view);
+  const [north, east] = [(x - view.cx) * view.scale, (y - view.cy) * view.scale];
+  return { left: width / 2 + east * cos - north * sin, top: height / 2 - north * cos - east * sin };
+}
+
+/** Обратно: какое место в СК-42 под точкой экрана. */
+export function unproject({ left, top }, view, width, height) {
+  const [sin, cos] = turnOf(view);
+  const [right, up] = [(left - width / 2) / view.scale, (height / 2 - top) / view.scale];
+  return { x: view.cx + up * cos - right * sin, y: view.cy + right * cos + up * sin };
+}
 
 const FONT = 13;
 const SIDES = [
@@ -92,17 +103,21 @@ export function drawScheme(svg, points, view, { selected, onSelect }) {
   const step = niceStep(90 / view.scale);
   const digits = Math.max(0, -Math.floor(Math.log10(step)));
   const grid = node('g', { class: 'grid' });
-  const west = view.cy - width / 2 / view.scale;
-  const south = view.cx - height / 2 / view.scale;
-  for (let k = Math.ceil(west / step); k * step < west + width / view.scale; k++) {
-    const { left } = project({ x: view.cx, y: k * step }, view, width, height);
-    grid.append(node('line', { x1: left, x2: left, y1: 0, y2: height }));
-    if (left < width - 90 && left > 74) grid.append(node('text', { x: left + 4, y: height - 6 }, (k * step).toFixed(digits)));
+  // Повёрнутая схема: линии с запасом до углов листа, а чисел нет — на наклонной сетке их не прочесть.
+  const reach = Math.hypot(width, height) / 2 / view.scale;
+  const [halfEast, halfNorth] = view.turn ? [reach, reach] : [width / 2 / view.scale, height / 2 / view.scale];
+  const line = (from, to) => {
+    const [a, b] = [from, to].map((end) => project(end, view, width, height));
+    grid.append(node('line', { x1: a.left, y1: a.top, x2: b.left, y2: b.top }));
+    return a;
+  };
+  for (let k = Math.ceil((view.cy - halfEast) / step); k * step < view.cy + halfEast; k++) {
+    const { left } = line({ x: view.cx - halfNorth, y: k * step }, { x: view.cx + halfNorth, y: k * step });
+    if (!view.turn && left < width - 90 && left > 74) grid.append(node('text', { x: left + 4, y: height - 6 }, (k * step).toFixed(digits)));
   }
-  for (let k = Math.ceil(south / step); k * step < south + height / view.scale; k++) {
-    const { top } = project({ x: k * step, y: view.cy }, view, width, height);
-    grid.append(node('line', { x1: 0, x2: width, y1: top, y2: top }));
-    if (top > 16 && top < height - 24) grid.append(node('text', { x: 4, y: top - 4 }, (k * step).toFixed(digits)));
+  for (let k = Math.ceil((view.cx - halfNorth) / step); k * step < view.cx + halfNorth; k++) {
+    const { top } = line({ x: k * step, y: view.cy - halfEast }, { x: k * step, y: view.cy + halfEast });
+    if (!view.turn && top > 16 && top < height - 24) grid.append(node('text', { x: 4, y: top - 4 }, (k * step).toFixed(digits)));
   }
   svg.append(grid);
 
@@ -147,6 +162,6 @@ export function drawMe(svg, view, me, target) {
   layer.append(node('circle', { class: 'accuracy', cx: left, cy: top, r: me.accuracy * view.scale }));
   layer.append(me.heading === null
     ? node('circle', { class: 'body', cx: left, cy: top, r: 8 })
-    : node('path', { class: 'body', d: 'M0 -18L12 13L0 6L-12 13Z', transform: `translate(${left} ${top}) rotate(${me.heading})` }));
+    : node('path', { class: 'body', d: 'M0 -18L12 13L0 6L-12 13Z', transform: `translate(${left} ${top}) rotate(${me.heading - (view.turn ?? 0)})` }));
   svg.append(layer);
 }
