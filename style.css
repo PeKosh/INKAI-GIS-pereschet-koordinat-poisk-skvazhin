@@ -233,6 +233,15 @@ dialog::backdrop { background: rgb(20 38 46 / .5); }
 .facts dd { margin: 0; }
 .secret { -webkit-text-security: disc; }
 
+/* Ниже схемы на весь экран (10): там кнопка не нужна. */
+#to-search {
+  position: fixed;
+  right: max(1rem, env(safe-area-inset-right));
+  bottom: max(1rem, env(safe-area-inset-bottom));
+  z-index: 5;
+  box-shadow: 0 0 0 .2rem var(--ground);
+}
+
 #toast {
   z-index: 20;
   position: fixed;

@@ -590,6 +590,16 @@ function updateQuery() {
   $('suggestions').replaceChildren(...buttons);
 }
 
+// «К поиску» видна, только когда поле поиска ушло за верх экрана.
+new IntersectionObserver((entries) => {
+  const entry = entries.at(-1); // событий может прийти сразу несколько, верно последнее
+  $('to-search').hidden = entry.isIntersecting || entry.boundingClientRect.bottom >= 0;
+}).observe($('search'));
+$('to-search').addEventListener('click', () => {
+  scrollTo(0, 0);
+  if (!storage.phone) $('query').focus(); // на телефоне сразу выскочила бы клавиатура
+});
+
 $('query').addEventListener('input', updateQuery);
 $('query').addEventListener('keydown', (event) => {
   if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
