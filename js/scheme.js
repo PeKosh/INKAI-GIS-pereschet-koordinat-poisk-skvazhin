@@ -21,6 +21,13 @@ export function fitView(points, width, height) {
   };
 }
 
+/** Вид после жеста двумя пальцами: место, что было под серединой from, окажется под to. Координаты — внутри схемы. */
+export function pinchView(view, from, to, scale, width, height) {
+  const x = view.cx - (from.top - height / 2) / view.scale;
+  const y = view.cy + (from.left - width / 2) / view.scale;
+  return { cx: x + (to.top - height / 2) / scale, cy: y - (to.left - width / 2) / scale, scale };
+}
+
 const MIN_RADIUS = 25; // метры: ближе GPS дрожит, и схема прыгала бы
 
 /** Вид «Где я»: человек в центре, target (СК-42, может не быть) помещается. scale — масштаб, выбранный кнопками. */

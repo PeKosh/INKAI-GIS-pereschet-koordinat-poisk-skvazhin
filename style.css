@@ -175,6 +175,18 @@ summary { min-height: 2.75rem; padding: .6rem 0; color: var(--water); cursor: po
 .sheet { border: 5px double var(--ink); background: var(--paper); }
 #scheme { display: block; width: 100%; height: clamp(18rem, 48vh, 28rem); }
 #scheme.zoomed { touch-action: none; cursor: grab; }
+/* Схема на весь экран телефона */
+#scheme-box.full {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  padding: max(.5rem, env(safe-area-inset-top)) max(.5rem, env(safe-area-inset-right)) max(.5rem, env(safe-area-inset-bottom)) max(.5rem, env(safe-area-inset-left));
+  background: var(--ground);
+}
+.full .sheet { flex: 1; min-height: 0; }
+.full #scheme, .full #scheme.locating { height: 100%; touch-action: none; }
 #scheme text { fill: var(--ink); font-size: 13px; }
 #scheme .grid line { stroke: var(--contour); stroke-opacity: .35; }
 #scheme .grid text { fill: var(--contour); font-size: 12px; font-variant-numeric: tabular-nums; }
@@ -219,6 +231,7 @@ dialog::backdrop { background: rgb(20 38 46 / .5); }
 .secret { -webkit-text-security: disc; }
 
 #toast {
+  z-index: 20;
   position: fixed;
   left: 50%;
   bottom: max(1.25rem, env(safe-area-inset-bottom));

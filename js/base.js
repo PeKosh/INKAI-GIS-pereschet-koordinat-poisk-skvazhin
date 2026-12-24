@@ -45,6 +45,22 @@ export function baseToText(base) {
   return `${head},\n "wells": [\n${wells.map((well) => JSON.stringify(well)).join(',\n')}\n]}\n`;
 }
 
+/** Имя файла с датой и временем: файлы, сохранённые в один день, не перепутать. Двоеточие в именах файлов нельзя. */
+export function baseFileName(now = new Date()) {
+  const time = now.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }).replace(':', '-');
+  return `база скважин ${now.toLocaleDateString('ru-RU')} ${time}.json`;
+}
+
+/** Чем файл next хуже базы, которая уже есть в телефоне. */
+export function baseRemarks(base, next) {
+  const hasFilter = ({ wells }) => wells.some(({ filterFrom }) => filterFrom !== undefined);
+  return {
+    older: Boolean(base.updated && next.updated) && new Date(next.updated) < new Date(base.updated),
+    fewer: next.wells.length < base.wells.length,
+    noFilter: hasFilter(base) && !hasFilter(next),
+  };
+}
+
 export function checkMapLink(text) {
   if (typeof text !== 'string') throw new Error('Неверная ссылка на карту.');
   const link = text.trim();

@@ -1,10 +1,10 @@
-import { baseToText, checkBase, emptyBase } from './base.js';
+import { baseFileName, baseRemarks, baseToText, checkBase, emptyBase } from './base.js';
 import { convertLocal, formatDegrees, formatMeters, parseNumber, wayTo, wgs84ToCk42 } from './calc.js';
 import {
   androidPointLink, coordinatesText, googleLink, listHtml, listText, tableHtml, toGpx, toKml, toXlsx,
 } from './export.js';
 import { distanceText, facing, gpsNote, isStale, setupGps, trackDevice } from './gps.js';
-import { drawMe, drawScheme, fitView, followView } from './scheme.js';
+import { drawMe, drawScheme, fitView, followView, pinchView } from './scheme.js';
 import { openStorage } from './storage.js';
 import {
   directionName, filterText, findWell, identityKey, matchingWells, nearbyWells, readWells, splitQuery, wellFilter, withoutSpaces,
@@ -319,18 +319,19 @@ function renderScheme() {
   const shown = goodPoints();
   if ($('output').hidden || !shown.length) {
     stopLocate();
+    showFull(false);
     return svg.replaceChildren();
   }
   drawnView = currentView(shown);
   drawnMe = me;
   // Пока человек идёт по схеме, страница к карточке не перескакивает.
-  const hiddenLabels = drawScheme(svg, shown, drawnView, { selected, onSelect: (id) => select(id, !tracker) });
+  const hiddenLabels = drawScheme(svg, shown, drawnView, { selected, onSelect: (id) => select(id, !tracker && !full()) });
   drawMe(svg, drawnView, me, targetPoint(shown).ck42);
   svg.classList.toggle('zoomed', view !== null || following());
   if (tracker) showWay(shown);
   $('scheme-note').textContent = hiddenLabels
     ? `Не поместились подписи: ${hiddenLabels}. Приблизьте схему или нажмите на точку.`
-    : `Север вверху. Нажмите на точку, ${tracker ? 'чтобы идти к ней' : 'чтобы найти её в списке'}.`;
+    : `Север вверху. Нажмите на точку, ${tracker ? 'чтобы идти к ней' : full() ? 'чтобы выбрать её' : 'чтобы найти её в списке'}.`;
 }
 
 /* ---------- «Где я»: место телефона на схеме ---------- */
@@ -458,7 +459,7 @@ $('locate').addEventListener('click', () => {
   }
   showLocate();
   renderScheme();
-  $('scheme-title').scrollIntoView({ block: 'start' });
+  if (!full()) $('scheme-title').scrollIntoView({ block: 'start' });
 });
 
 function renderPoints() {
@@ -471,10 +472,12 @@ const dateTime = (iso) => new Date(iso).toLocaleString('ru-RU', { dateStyle: 'sh
 function render() {
   const { wells, offsets, mapLink, updated } = base;
   const filled = wells.length > 0;
+  const filters = wells.filter(filterText).length;
+  const filterNote = filters ? `с фильтром ${filters}` : 'фильтра нет';
   $('base-status').textContent = filled
-    ? `В базе ${wellsCount(wells.length)}${updated ? `, последнее изменение ${dateTime(updated)}` : ''}`
+    ? `В базе ${wellsCount(wells.length)}, ${filterNote}${updated ? `, последнее изменение ${dateTime(updated)}` : ''}`
     : '';
-  $('about-base').textContent = filled ? `${wellsCount(wells.length)}${updated ? `, изменена ${dateTime(updated)}` : ''}` : 'пока пустая';
+  $('about-base').textContent = filled ? `${wellsCount(wells.length)}, ${filterNote}${updated ? `, изменена ${dateTime(updated)}` : ''}` : 'пока пустая';
   $('need-wells').hidden = filled;
   $('need-offsets').hidden = Boolean(offsets) || !filled;
   $('search').hidden = !filled || !offsets;
@@ -847,8 +850,13 @@ for (const input of document.getElementsByClassName('phone-input')) {
     const report = await withBase(async () => {
       const next = await readBaseFile(file);
       if (!next.wells.length || !next.offsets) throw new Error('В нём нет скважин или смещений. Сохраните базу на компьютере ещё раз.');
-      const fewer = next.wells.length < base.wells.length;
-      if (fewer && !confirm(`В файле ${wellsCount(next.wells.length)}, а сейчас в телефоне ${wellsCount(base.wells.length)}. Заменить?`)) return { base, report: { kept: true } };
+      const { older, fewer, noFilter } = baseRemarks(base, next);
+      const reasons = [
+        older && `Этот файл старее: база в нём от ${dateTime(next.updated)}, а в телефоне от ${dateTime(base.updated)}.`,
+        fewer && `В файле ${wellsCount(next.wells.length)}, а в телефоне ${wellsCount(base.wells.length)}.`,
+        noFilter && 'В файле нет фильтра, а в телефоне он есть.',
+      ].filter(Boolean);
+      if (reasons.length && !confirm(`${reasons.join('\n')}\n\nВсё равно заменить?`)) return { base, report: { kept: true } };
       return storage.replace(next);
     }, `Файл «${file.name}» не загружен.`);
     if (report && !report.kept) toast(`База обновлена: ${wellsCount(base.wells.length)}`);
@@ -857,7 +865,7 @@ for (const input of document.getElementsByClassName('phone-input')) {
 }
 
 $('base-export').addEventListener('click', () =>
-  saveFile(`база скважин ${new Date().toLocaleDateString('ru-RU')}.json`, baseToText(base), 'application/json'));
+  saveFile(baseFileName(), baseToText(base), 'application/json'));
 
 $('offsets-form').addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -927,12 +935,37 @@ $('map-form').addEventListener('submit', (event) => {
   });
 });
 
+/* ---------- Схема на весь экран (телефон) ---------- */
+
+// Своими силами, без полноэкранного режима браузера: на iPhone он для таких страниц не работает.
+const box = $('scheme-box');
+const full = () => box.classList.contains('full');
+let pageTop = 0; // где была страница: пока схема развёрнута, она становится короче
+
+function showFull(open) {
+  if (open === full()) return;
+  if (open) pageTop = scrollY;
+  box.classList.toggle('full', open);
+  document.body.style.overflow = open ? 'hidden' : '';
+  $('full').textContent = open ? 'Свернуть' : 'На весь экран';
+  if (!open) scrollTo(0, pageTop);
+  renderScheme();
+}
+// Кнопка «Назад» телефона сворачивает схему, а не закрывает программу.
+$('full').addEventListener('click', () => {
+  if (full()) return history.back();
+  history.pushState({ full: true }, '');
+  showFull(true);
+});
+addEventListener('popstate', () => showFull(false));
+
 /* ---------- Масштаб и перемещение схемы ---------- */
 
+const limitScale = (scale) => Math.min(Math.max(scale, 1e-4), 1e3);
 function zoom(factor) {
   if (!goodPoints().length) return;
   const now = currentView();
-  const scale = Math.min(Math.max(now.scale * factor, 1e-4), 1e3);
+  const scale = limitScale(now.scale * factor);
   if (following()) followScale = scale;
   else view = { ...now, scale };
   renderScheme();
@@ -949,12 +982,36 @@ $('zoom-fit').addEventListener('click', () => {
 });
 
 let drag = null;
+const fingers = new Map(); // пальцы на схеме: { left, top } внутри неё
+const fingerAt = (event) => {
+  const { left, top } = scheme.getBoundingClientRect();
+  return { left: event.clientX - left - scheme.clientLeft, top: event.clientY - top - scheme.clientTop };
+};
+
+/** Два пальца: масштаб и сдвиг сразу. Если схема следует за человеком, он остаётся в центре. */
+function pinch(event) {
+  const middle = ([a, b]) => ({ left: (a.left + b.left) / 2, top: (a.top + b.top) / 2 });
+  const apart = ([a, b]) => Math.max(Math.hypot(a.left - b.left, a.top - b.top), 1);
+  const before = [...fingers.values()];
+  fingers.set(event.pointerId, fingerAt(event));
+  const after = [...fingers.values()];
+  const now = currentView();
+  const scale = limitScale((now.scale * apart(after)) / apart(before));
+  const { width, height } = scheme.getBoundingClientRect();
+  if (following()) followScale = scale;
+  else view = pinchView(now, middle(before), middle(after), scale, width, height);
+  renderScheme();
+}
+
 scheme.addEventListener('pointerdown', (event) => {
-  if (!event.isPrimary) return;
+  if (event.isPrimary) fingers.clear();
+  fingers.set(event.pointerId, fingerAt(event));
   pressing = true;
-  if (view || following()) drag = { x: event.clientX, y: event.clientY, view: currentView() };
+  if (fingers.size > 1) drag = null;
+  else if (view || following() || full()) drag = { x: event.clientX, y: event.clientY, view: currentView() };
 });
 addEventListener('pointermove', (event) => {
+  if (fingers.size === 2 && fingers.has(event.pointerId)) return pinch(event);
   if (!drag || !event.isPrimary) return;
   const right = event.clientX - drag.x;
   const down = event.clientY - drag.y;
@@ -967,10 +1024,12 @@ addEventListener('pointermove', (event) => {
   renderScheme();
 });
 for (const name of ['pointerup', 'pointercancel']) {
-  addEventListener(name, () => {
+  addEventListener(name, (event) => {
     drag = null;
+    fingers.delete(event.pointerId);
     // Нажатие на точку приходит сразу после того, как палец поднят.
     setTimeout(() => {
+      if (fingers.size) return;
       pressing = false;
       nextFrame();
     }, 50);
