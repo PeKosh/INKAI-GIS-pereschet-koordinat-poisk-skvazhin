@@ -1,15 +1,26 @@
 // База скважин: правила пополнения. Один и тот же код работает на компьютере (server.mjs) и на телефоне.
-// База: { format, updated, offsets: {dX, dY} | null, mapLink, wells: [{ number, x, y }] }.
+// База: { format, updated, offsets: {dX, dY} | null, mapLink, wells: [{ number, x, y, filterFrom, filterTo }] }.
+// Фильтр (filterFrom, filterTo) есть не у всех скважин, в старых файлах базы его нет совсем.
 import { checkOffsets } from './calc.js';
-import { identityKey, numberProblem, withoutSpaces } from './wells.js';
+import { identityKey, numberProblem, wellFilter, withoutSpaces } from './wells.js';
 
 const FORMAT = 1;
 const SAME_PLACE = 0.001; // метры: меньшая разница — это те же координаты
 
+const PLACE = ['x', 'y'];
+const FILTER = ['filterFrom', 'filterTo'];
+const EDITABLE = [...PLACE, ...FILTER];
+const isUpdate = (update) =>
+  typeof update?.number === 'string' && Boolean(update.old) && Object.keys(update.next ?? {}).length > 0 &&
+  Object.entries(update.next).every(([field, value]) => EDITABLE.includes(field) && Number.isFinite(value));
+
 export const emptyBase = () => ({ format: FORMAT, updated: null, offsets: null, mapLink: '', wells: [] });
 
+const isDepth = (value) => value === undefined || (Number.isFinite(value) && value >= 0);
 const isWell = (well) =>
-  typeof well?.number === 'string' && well.number.trim() !== '' && Number.isFinite(well.x) && Number.isFinite(well.y);
+  typeof well?.number === 'string' && well.number.trim() !== '' && Number.isFinite(well.x) && Number.isFinite(well.y) &&
+  isDepth(well.filterFrom) && isDepth(well.filterTo);
+const cleanWell = ({ number, x, y, ...rest }) => ({ number, x, y, ...wellFilter(rest) });
 
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 
@@ -23,7 +34,7 @@ export function checkBase(raw) {
     updated: raw.updated ?? null,
     offsets: raw.offsets ? checkOffsets(raw.offsets) : null,
     mapLink: checkMapLink(raw.mapLink ?? ''),
-    wells: raw.wells.filter((well) => !numberProblem(well.number)).map(({ number, x, y }) => ({ number, x, y })),
+    wells: raw.wells.filter((well) => !numberProblem(well.number)).map(cleanWell),
   };
 }
 
@@ -72,9 +83,15 @@ function placeIndex() {
   };
 }
 
+const pick = (well, fields) => Object.fromEntries(fields.map((field) => [field, well[field]]));
+
 /**
- * Добавляет в базу только новые скважины. Существующие не меняет: расхождения возвращает в отчёте.
- * Отчёт: { added: [номера], same: число, conflicts: [{ number, oldX, oldY, x, y, distance }], twins: [{ number, twin }] }.
+ * Добавляет в базу новые скважины, а у прежних — недостающий фильтр.
+ * Того, что в базе уже есть, не меняет: расхождения возвращает в отчёте.
+ * Отчёт: { added: [номера], filled: [номера], same: сколько совпало по X/Y, twins: [{ number, twin }],
+ *   conflicts: [{ number, old: {x, y}, next: {x, y}, distance }] — другие координаты,
+ *   filterConflicts: [{ number, old, next }] — другой фильтр (filterFrom, filterTo) }.
+ * Пустой фильтр в файле ничего не меняет.
  */
 export function mergeIntoBase(base, { wells = [], offsets = null, mapLink = '' }, now = new Date()) {
   if (!Array.isArray(wells) || !wells.every(isWell)) throw new Error('Список скважин повреждён.');
@@ -83,58 +100,68 @@ export function mergeIntoBase(base, { wells = [], offsets = null, mapLink = '' }
     throw new Error('В этом файле другие смещения местной системы. База не изменена.');
   }
 
-  const known = new Map(base.wells.map((well) => [identityKey(well.number), well]));
+  const all = [...base.wells];
+  const known = new Map(all.map((well, i) => [identityKey(well.number), i]));
   const places = placeIndex();
   base.wells.forEach(places.add);
-  const report = { added: [], same: 0, conflicts: [], twins: [] };
-  const fresh = [];
+  const report = { added: [], filled: [], same: 0, conflicts: [], filterConflicts: [], twins: [] };
+  const filled = new Set();
 
-  for (const { number: raw, x, y } of wells) {
-    const number = withoutSpaces(raw);
-    const old = known.get(identityKey(number));
-    if (old) {
-      const difference = distance(old, { x, y });
+  for (const item of wells) {
+    const well = cleanWell({ ...item, number: withoutSpaces(item.number) });
+    const { number } = well;
+    const at = known.get(identityKey(number));
+    if (at !== undefined) {
+      const old = all[at];
+      const difference = distance(old, well);
       if (difference < SAME_PLACE) report.same++;
-      else report.conflicts.push({ number: old.number, oldX: old.x, oldY: old.y, x, y, distance: difference });
+      else report.conflicts.push({ number: old.number, old: pick(old, PLACE), next: pick(well, PLACE), distance: difference });
+      if (well.filterFrom === undefined) continue;
+      if (old.filterFrom === undefined) {
+        all[at] = { ...old, ...pick(well, FILTER) };
+        if (at < base.wells.length) filled.add(old.number);
+      } else if (FILTER.some((field) => old[field] !== well[field])) {
+        report.filterConflicts.push({ number: old.number, old: pick(old, FILTER), next: pick(well, FILTER) });
+      }
       continue;
     }
-    const well = { number, x, y };
     const twin = places.find(well);
     if (twin) report.twins.push({ number, twin: twin.number });
-    known.set(identityKey(number), well);
+    known.set(identityKey(number), all.length);
     places.add(well);
-    fresh.push(well);
+    all.push(well);
     report.added.push(number);
   }
+  report.filled = [...filled];
 
   return {
     report,
     base: {
       ...base,
-      updated: fresh.length ? now.toISOString() : base.updated,
+      updated: report.added.length || report.filled.length ? now.toISOString() : base.updated,
       offsets: base.offsets ?? incoming,
       mapLink: base.mapLink || checkMapLink(mapLink),
-      wells: [...base.wells, ...fresh],
+      wells: all,
     },
   };
 }
 
 /**
- * Меняет координаты выбранных скважин: [{ number, oldX, oldY, x, y }].
- * Если их уже изменил кто-то другой, не трогает и возвращает номер в stale.
+ * Меняет выбранные скважины: [{ number, old, next }] — расхождения из отчёта, координаты или фильтр.
+ * Если эти значения уже изменил кто-то другой, не трогает и возвращает номер в stale.
  */
 export function updateInBase(base, updates, now = new Date()) {
-  if (!Array.isArray(updates) || !updates.every(isWell)) throw new Error('Список скважин повреждён.');
+  if (!Array.isArray(updates) || !updates.every(isUpdate)) throw new Error('Список скважин повреждён.');
   const wells = [...base.wells];
   const position = new Map(wells.map((well, i) => [identityKey(well.number), i]));
   const report = { updated: [], stale: [] };
-  for (const { number, oldX, oldY, x, y } of updates) {
+  for (const { number, old, next } of updates) {
     const at = position.get(identityKey(number));
-    if (at === undefined || wells[at].x !== oldX || wells[at].y !== oldY) {
+    if (at === undefined || Object.keys(next).some((field) => wells[at][field] !== old[field])) {
       report.stale.push(number);
       continue;
     }
-    wells[at] = { ...wells[at], x, y };
+    wells[at] = { ...wells[at], ...next };
     report.updated.push(wells[at].number);
   }
   return { report, base: { ...base, wells, updated: report.updated.length ? now.toISOString() : base.updated } };

@@ -21,6 +21,14 @@ export function fitView(points, width, height) {
   };
 }
 
+const MIN_RADIUS = 25; // метры: ближе GPS дрожит, и схема прыгала бы
+
+/** Вид «Где я»: человек в центре, target (СК-42, может не быть) помещается. scale — масштаб, выбранный кнопками. */
+export function followView(me, target, width, height, scale) {
+  const radius = Math.max(target ? Math.hypot(target.x - me.x, target.y - me.y) : 0, MIN_RADIUS);
+  return { cx: me.x, cy: me.y, scale: scale ?? (Math.min(width, height) * 0.38) / radius };
+}
+
 /** Экранные координаты точки: восток вправо, север вверх. */
 export const project = ({ x, y }, view, width, height) => ({
   left: width / 2 + (y - view.cy) * view.scale,
@@ -116,4 +124,22 @@ export function drawScheme(svg, points, view, { selected, onSelect }) {
   );
   svg.append(scale);
   return places.filter((place) => place.visible && !place.label).length;
+}
+
+/** Рисует поверх схемы человека: { x, y, accuracy, heading | null, stale } и линию к target (СК-42). Без me убирает. */
+export function drawMe(svg, view, me, target) {
+  svg.querySelector('.me')?.remove();
+  if (!me) return;
+  const { width, height } = svg.getBoundingClientRect();
+  const { left, top } = project(me, view, width, height);
+  const layer = node('g', { class: me.stale ? 'me stale' : 'me' });
+  if (target) {
+    const end = project(target, view, width, height);
+    layer.append(node('line', { x1: left, y1: top, x2: end.left, y2: end.top }));
+  }
+  layer.append(node('circle', { class: 'accuracy', cx: left, cy: top, r: me.accuracy * view.scale }));
+  layer.append(me.heading === null
+    ? node('circle', { class: 'body', cx: left, cy: top, r: 8 })
+    : node('path', { class: 'body', d: 'M0 -18L12 13L0 6L-12 13Z', transform: `translate(${left} ${top}) rotate(${me.heading})` }));
+  svg.append(layer);
 }

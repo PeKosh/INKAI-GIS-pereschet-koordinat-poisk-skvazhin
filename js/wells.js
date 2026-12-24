@@ -6,8 +6,9 @@ const isBlank = (value) => value === undefined || String(value).trim() === '';
 
 // Заголовок «X»/«Y» могут набрать русскими буквами.
 const headerKey = (value) => String(value ?? '').trim().toLowerCase().replaceAll('х', 'x').replaceAll('у', 'y');
-const HEADERS = { number: headerKey('Скважина'), x: 'x', y: 'y' };
-const HEADER_TITLES = { number: 'Скважина', x: 'X', y: 'Y' };
+const REQUIRED = { number: 'Скважина', x: 'X', y: 'Y' };
+const OPTIONAL = { filterFrom: 'Фильтр от', filterTo: 'Фильтр до' };
+const TITLES = { ...REQUIRED, ...OPTIONAL };
 
 function findHeader(sheets) {
   let best = null;
@@ -15,12 +16,13 @@ function findHeader(sheets) {
     for (const row of sheet.rows.slice(0, 30)) {
       const keys = Array.from(row.cells, headerKey);
       const columns = {};
-      for (const [field, key] of Object.entries(HEADERS)) {
+      for (const [field, title] of Object.entries(TITLES)) {
+        const key = headerKey(title);
         const at = keys.indexOf(key);
         if (at >= 0) columns[field] = at;
-        if (at >= 0 && keys.indexOf(key, at + 1) >= 0) columns.repeated = HEADER_TITLES[field];
+        if (at >= 0 && keys.indexOf(key, at + 1) >= 0) columns.repeated = title;
       }
-      const found = Object.keys(HEADERS).filter((field) => field in columns).length;
+      const found = Object.keys(REQUIRED).filter((field) => field in columns).length;
       if (!best || found > best.found) best = { sheet, row, columns, found };
     }
   }
@@ -73,21 +75,51 @@ function restoreZeros(items) {
 }
 
 /**
- * Разбирает .xlsx: { wells: [{ number, x, y, row }], errors: [{ row, number, message }] }.
- * Плохие строки не пропускаются молча, а попадают в errors.
+ * Фильтр скважины: { filterFrom, filterTo } или {}, если данных нет. В выгрузке их отсутствие — это 0.
+ */
+export const wellFilter = ({ filterFrom, filterTo }) => (filterFrom && filterTo ? { filterFrom, filterTo } : {});
+
+/** «от-до», как в выгрузке, без округления; пустая строка — данных нет. */
+export const filterText = ({ filterFrom, filterTo }) => (filterFrom && filterTo ? `${filterFrom}-${filterTo}` : '');
+
+function readFilter(cells, columns) {
+  const values = {};
+  const problems = [];
+  for (const [field, title] of Object.entries(OPTIONAL)) {
+    if (!(field in columns)) continue;
+    const cell = cells[columns[field]];
+    const value = isBlank(cell) ? 0 : parseNumber(cell);
+    if (value === null || value < 0) problems.push(`неверное значение «${title}»: ${cell}`);
+    else values[field] = value;
+  }
+  if (!problems.length && !values.filterFrom !== !values.filterTo) problems.push('заполнена только одна граница фильтра');
+  return { filter: wellFilter(values), problems };
+}
+
+/**
+ * Разбирает .xlsx: { wells: [{ number, x, y, filterFrom, filterTo, row }], errors: [{ row, number, message }] }.
+ * Плохие строки не пропускаются молча, а попадают в errors. Если непонятен только фильтр, скважина
+ * берётся без него, а причина попадает в notes: [{ row, number, message }]. absent — каких столбцов фильтра нет в файле.
  * Исправленные номера (пробелы, даты, пропавшие нули) перечислены в cleaned: [{ row, written, number }].
  */
 export async function readWells(buffer) {
   const header = findHeader(await readXlsx(buffer));
-  const missing = Object.keys(HEADERS).filter((field) => !(field in (header?.columns ?? {})));
+  const missing = Object.keys(REQUIRED).filter((field) => !(field in (header?.columns ?? {})));
   if (missing.length) {
-    throw new Error(`В файле нет столбцов: ${missing.map((field) => `«${HEADER_TITLES[field]}»`).join(', ')}.`);
+    throw new Error(`В файле нет столбцов: ${missing.map((field) => `«${TITLES[field]}»`).join(', ')}.`);
   }
   const { sheet, row: headerRow, columns } = header;
   if (columns.repeated) throw new Error(`Столбец «${columns.repeated}» встречается в файле дважды.`);
 
+  const absent = Object.keys(OPTIONAL).filter((field) => !(field in columns)).map((field) => OPTIONAL[field]);
+  if (!('filterFrom' in columns && 'filterTo' in columns)) {
+    delete columns.filterFrom;
+    delete columns.filterTo;
+  }
+
   const wells = [];
   const errors = [];
+  const notes = [];
   const cleaned = [];
   const items = sheet.rows
     .slice(sheet.rows.indexOf(headerRow) + 1)
@@ -110,11 +142,13 @@ export async function readWells(buffer) {
     if (!problems.length && (x === 0 || y === 0)) problems.push('в выгрузке нет координат (X или Y равен 0)');
     if (problems.length) errors.push({ row, number, message: problems.join(', ') });
     else {
-      wells.push({ number, x, y, row });
+      const { filter, problems: unclear } = readFilter(cells, columns);
+      wells.push({ number, x, y, ...filter, row });
+      if (unclear.length) notes.push({ row, number, message: unclear.join(', ') });
       if (number !== written) cleaned.push({ row, written, number });
     }
   }
-  return { wells, errors, cleaned };
+  return { wells, errors, cleaned, notes, absent };
 }
 
 /**
@@ -176,6 +210,27 @@ export function matchingWells(wells, part) {
   const matches = wells.filter((well) => foldKey(well.number).includes(key));
   const starts = (well) => foldKey(well.number).startsWith(key);
   return [...matches.filter(starts), ...matches.filter((well) => !starts(well))];
+}
+
+const DIRECTIONS = ['север', 'северо-восток', 'восток', 'юго-восток', 'юг', 'юго-запад', 'запад', 'северо-запад'];
+/** Сторона света по градусам от севера. */
+export const directionName = (degrees) => DIRECTIONS[Math.round((((degrees % 360) + 360) % 360) / 45) % 8];
+
+/**
+ * Скважины не дальше radius метров от точки { number, x, y, fromBase }, сначала ближние:
+ * [{ well, distance, direction }]. X — север, Y — восток; direction пустое, если место то же самое.
+ */
+export function nearbyWells(wells, point, radius) {
+  const own = point.fromBase ? identityKey(point.number) : null;
+  const near = [];
+  for (const well of wells) {
+    const north = well.x - point.x;
+    const east = well.y - point.y;
+    const distance = Math.hypot(north, east);
+    if (distance > radius || identityKey(well.number) === own) continue;
+    near.push({ well, distance, direction: distance < 0.05 ? '' : directionName((Math.atan2(east, north) * 180) / Math.PI) });
+  }
+  return near.sort((a, b) => a.distance - b.distance);
 }
 
 /** Несколько номеров из одного поля: через запятую, точку с запятой или с новой строки. */

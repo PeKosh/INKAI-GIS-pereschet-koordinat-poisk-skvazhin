@@ -7,7 +7,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#e6efdf">
-  <title>Координаты скважин</title>
+  <title>WellNavi</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-180.png">
@@ -16,9 +16,10 @@
 </head>
 <body class="loading">
   <header>
-    <h1>Координаты скважин</h1>
+    <h1>WellNavi</h1>
     <p id="base-status"></p>
     <button id="install" type="button" hidden>Установить на телефон</button>
+    <button id="about-open" class="quiet" type="button">О программе</button>
   </header>
 
   <main>
@@ -26,7 +27,7 @@
       <h2>В базе пока нет скважин</h2>
       <p data-only="phone">На компьютере откройте «База и настройки» и нажмите «Сохранить базу в файл». Перенесите файл на телефон и загрузите его здесь.</p>
       <label class="button primary" data-only="phone">Загрузить файл базы<input class="phone-input" type="file" accept=".json,application/json"></label>
-      <p data-only="computer">Загрузите выгрузку Excel со столбцами «Скважина», «X» и «Y» или готовый файл базы от коллеги. Скважины сохранятся в программе. Понадобится пароль.</p>
+      <p data-only="computer">Загрузите выгрузку Excel со столбцами «Скважина», «X», «Y», «Фильтр от» и «Фильтр до» или готовый файл базы от коллеги. Скважины сохранятся в программе. Понадобится пароль.</p>
       <div class="buttons" data-only="computer">
         <label class="button primary">Загрузить Excel<input class="excel-input" type="file" accept=".xlsx"></label>
         <label class="button">Загрузить файл базы<input class="base-input" type="file" accept=".json,application/json"></label>
@@ -51,7 +52,7 @@
 
     <div id="fill" data-only="computer" hidden>
       <label class="button">Пополнить базу из Excel<input class="excel-input" type="file" accept=".xlsx"></label>
-      <span class="hint">Добавятся только скважины, которых ещё нет в базе.</span>
+      <span class="hint">Добавятся новые скважины, а к прежним — фильтр, если его ещё нет в базе.</span>
     </div>
 
     <details id="manual">
@@ -100,9 +101,11 @@
               <button id="zoom-out" type="button" aria-label="Отдалить">−</button>
               <button id="zoom-in" type="button" aria-label="Приблизить">+</button>
               <button id="zoom-fit" type="button">Все точки</button>
+              <button id="locate" data-only="phone" type="button" aria-pressed="false">Где я</button>
             </div>
           </div>
           <div class="sheet"><svg id="scheme" role="img" aria-label="Схема расположения скважин, север вверху"></svg></div>
+          <p id="scheme-me" hidden></p>
           <p id="scheme-note" class="hint"></p>
         </section>
 
@@ -136,7 +139,7 @@
       <div class="data-grid">
         <section>
           <h3>Файл базы</h3>
-          <p>В нём все скважины, смещения и ссылка на общую карту. Он нужен, чтобы перенести базу на телефон, флешку или передать коллеге.</p>
+          <p>В нём все скважины с фильтром, смещения и ссылка на общую карту. Он нужен, чтобы перенести базу на телефон, флешку или передать коллеге.</p>
           <div class="buttons">
             <button id="base-export" type="button">Сохранить базу в файл</button>
             <label class="button">Пополнить из файла базы<input class="base-input" type="file" accept=".json,application/json"></label>
@@ -167,6 +170,38 @@
         <button id="access-cancel" class="quiet" type="button">Отмена</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="gps" data-only="phone" aria-labelledby="gps-title">
+    <h2 id="gps-title"></h2>
+    <div id="gps-found" hidden>
+      <p id="gps-distance"></p>
+      <p id="gps-direction"></p>
+      <svg viewBox="-60 -60 120 120" aria-hidden="true">
+        <circle r="56"/>
+        <path id="gps-arrow" d="M0 -46L27 34L0 19L-27 34Z"/>
+      </svg>
+      <p id="gps-accuracy"></p>
+      <p id="gps-compass" class="hint"></p>
+    </div>
+    <p id="gps-note" role="status"></p>
+    <button id="gps-close" type="button">Закрыть</button>
+  </dialog>
+
+  <dialog id="about" aria-labelledby="about-title">
+    <h2 id="about-title">WellNavi</h2>
+    <p>Поиск скважин, координаты и фильтр. Работает без интернета.</p>
+    <p class="made-by">Сделано Геофизическим Управлением INKAI</p>
+    <dl class="facts">
+      <!-- Год и версию записывает «npm run version»: версия берётся из package.json. -->
+      <div><dt>Год сборки</dt><dd id="build-year">2026</dd></div>
+      <div><dt>Версия</dt><dd id="app-version">1.6</dd></div>
+      <div><dt>База</dt><dd id="about-base"></dd></div>
+    </dl>
+    <div class="buttons">
+      <a class="button primary" href="readme.pdf" target="_blank" rel="noopener">Инструкция (PDF)</a>
+      <button id="about-close" class="quiet" type="button">Закрыть</button>
+    </div>
   </dialog>
 
   <div id="toast" role="status"></div>

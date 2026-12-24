@@ -1,5 +1,6 @@
-// Экспорт точек в .xlsx, KML и GPX. Точка: { number, ck42: {x, y}, lat, lon }.
+// Экспорт точек в .xlsx, KML и GPX. Точка: { number, ck42: {x, y}, lat, lon } и, если есть, filterFrom, filterTo.
 import { formatDegrees, formatMeters } from './calc.js';
+import { filterText } from './wells.js';
 import { makeZip } from './zip.js';
 
 const escapeXml = (text) =>
@@ -15,15 +16,25 @@ export const coordinatesText = ({ lat, lon }) => `${formatDegrees(lat)}, ${forma
 export const googleLink = ({ lat, lon }) =>
   `https://www.google.com/maps/search/?api=1&query=${formatDegrees(lat)},${formatDegrees(lon)}`;
 
-/** Список для вставки в чат: номер, табуляция, «широта, долгота». В Excel встаёт в два столбца. */
-export const listText = (points) => points.map((p) => `${p.number}\t${coordinatesText(p)}`).join('\n');
+/**
+ * Android: точка сразу в приложении Google Карты, подписанная номером скважины (geo:0,0?q=широта,долгота(подпись)).
+ * В обычных ссылках Google название отбрасывает, проверено 24.12.2026. Если приложения нет, откроется обычная страница.
+ */
+export function androidPointLink(point) {
+  const label = encodeURIComponent(point.number).replace(/[()']/g, (sign) => `%${sign.charCodeAt(0).toString(16)}`);
+  return `intent:0,0?q=${formatDegrees(point.lat)},${formatDegrees(point.lon)}(${label})` +
+    `#Intent;scheme=geo;package=com.google.android.apps.maps;S.browser_fallback_url=${encodeURIComponent(googleLink(point))};end`;
+}
+
+/** Список для вставки в чат: номер, табуляция, значение (обычно «широта, долгота»). В Excel встаёт в два столбца. */
+export const listText = (points, value = coordinatesText) => points.map((p) => `${p.number}\t${value(p)}`).join('\n');
 
 /** Таблица для вставки: с пометкой «текст» Excel не превращает номера с тире в даты. */
 export const tableHtml = (rows) => {
   const cell = (text) => `<td style="mso-number-format:'\\@'">${escapeXml(text)}</td>`;
   return `<table>${rows.map((row) => `<tr>${row.map(cell).join('')}</tr>`).join('')}</table>`;
 };
-export const listHtml = (points) => tableHtml(points.map((p) => [p.number, coordinatesText(p)]));
+export const listHtml = (points, value = coordinatesText) => tableHtml(points.map((p) => [p.number, value(p)]));
 
 const description = ({ number, ck42 }) =>
   escapeXml(`Скважина ${number}; СК-42 X=${formatMeters(ck42.x)} Y=${formatMeters(ck42.y)}`);
@@ -50,7 +61,7 @@ export function toGpx(points) {
   );
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
-    '<gpx version="1.1" creator="Координаты скважин" xmlns="http://www.topografix.com/GPX/1/1">',
+    '<gpx version="1.1" creator="WellNavi" xmlns="http://www.topografix.com/GPX/1/1">',
     '<metadata><name>Скважины</name></metadata>',
     ...marks,
     '</gpx>',
@@ -82,7 +93,7 @@ const STYLES =
 
 const COLUMNS = [
   ['Скважина', 22], ['Для вставки в Google Карты', 32], ['Широта', 16], ['Долгота', 16],
-  ['Ссылка', 30], ['X СК-42', 17], ['Y СК-42', 17],
+  ['Ссылка', 30], ['X СК-42', 17], ['Y СК-42', 17], ['Фильтр', 16],
 ];
 
 const textCell = (ref, style, text) =>
@@ -90,7 +101,7 @@ const textCell = (ref, style, text) =>
 const numberCell = (ref, style, text) => `<c r="${ref}" s="${style}"><v>${text}</v></c>`;
 
 export function toXlsx(points) {
-  const header = COLUMNS.map(([title], i) => textCell(`${'ABCDEFG'[i]}1`, 1, title)).join('');
+  const header = COLUMNS.map(([title], i) => textCell(`${'ABCDEFGH'[i]}1`, 1, title)).join('');
   const rows = points.map((p, i) => {
     const r = i + 2;
     return `<row r="${r}">${[
@@ -101,6 +112,7 @@ export function toXlsx(points) {
       textCell(`E${r}`, 4, `Открыть ${p.number}`),
       numberCell(`F${r}`, 5, formatMeters(p.ck42.x)),
       numberCell(`G${r}`, 5, formatMeters(p.ck42.y)),
+      filterText(p) ? textCell(`H${r}`, 2, filterText(p)) : '',
     ].join('')}</row>`;
   });
   const widths = COLUMNS.map(([, width], i) => `<col min="${i + 1}" max="${i + 1}" width="${width}" customWidth="1"/>`);

@@ -32,7 +32,7 @@ h2 { font-size: 1.25rem; line-height: 1.25; }
 h3 { font-size: 1.0625rem; }
 a { color: var(--water); }
 
-#install { margin-left: auto; }
+#about-open { min-height: 2.25rem; margin-left: auto; padding-block: 0; font-size: .9375rem; }
 header { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem 1.25rem; margin-bottom: var(--gap); }
 #base-status, .hint { color: var(--soft); }
 .hint { font-size: .9375rem; }
@@ -132,6 +132,11 @@ summary { min-height: 2.75rem; padding: .6rem 0; color: var(--water); cursor: po
 .point-head { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
 .point h3 { font-size: 1.1875rem; overflow-wrap: anywhere; }
 .point h3 small { display: block; color: var(--soft); font-size: .9375rem; font-weight: 400; }
+.tabs { display: flex; flex-wrap: wrap; gap: 0 1.25rem; margin-top: .3rem; border-bottom: 1.5px solid var(--forest); }
+.tabs button { min-height: 2.75rem; margin-bottom: -1.5px; padding: .3rem 0; border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: none; text-align: left; line-height: 1.2; }
+.tabs button:hover { border-color: var(--forest); }
+.tabs [aria-selected="true"] { border-color: var(--water); color: var(--ink); font-weight: 600; }
+.values.single { grid-template-columns: 1fr; }
 .values { display: grid; grid-template-columns: 1fr 1fr; gap: .4rem 1rem; max-width: 26rem; margin: .4rem 0 .8rem; }
 .values div { display: flex; flex-direction: column; }
 .values dt { color: var(--soft); font-size: .9375rem; }
@@ -140,6 +145,30 @@ summary { min-height: 2.75rem; padding: .6rem 0; color: var(--water); cursor: po
 .buttons, .export, .zoom { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .export { margin-top: 1rem; }
 .export h3 { margin-right: .5rem; font-weight: 400; }
+
+/* Дойти по GPS */
+#gps { text-align: center; }
+#gps h2 { overflow-wrap: anywhere; }
+#gps-distance { margin-top: .5rem; font-size: 3.25rem; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+#gps-direction { font-size: 1.25rem; }
+#gps svg { width: min(13rem, 34vh); margin: .9rem auto .5rem; }
+#gps circle { fill: var(--ground); stroke: var(--forest); stroke-width: 3; }
+#gps-arrow { fill: var(--water); }
+#gps-note { margin: .75rem 0; font-weight: 600; }
+#gps-note:empty { display: none; }
+#gps-close { width: 100%; margin-top: .75rem; }
+
+/* Скважины рядом */
+.near-toggle[aria-expanded="true"], .near [aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+.near { display: grid; gap: .6rem; justify-items: start; margin-top: .9rem; padding-top: .9rem; border-top: 1.5px solid var(--forest); }
+.near-head { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.near-head button { padding-inline: .8rem; }
+.near-list { width: 100%; max-height: 22rem; margin: 0; padding: 0; overflow: auto; list-style: none; }
+.near-list li { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .35rem .25rem; border-bottom: 1px solid var(--forest); }
+.near-list div { display: flex; flex-wrap: wrap; gap: 0 1rem; min-width: 0; font-variant-numeric: tabular-nums; }
+.near-list strong { min-width: 9rem; overflow-wrap: anywhere; }
+.near-list div span { min-width: 12rem; }
+.near-list li > .hint, .near-list li > button { flex: none; }
 .problem { margin: .4rem 0; color: var(--alarm); }
 
 /* Схема: рамка листа карты */
@@ -157,6 +186,15 @@ summary { min-height: 2.75rem; padding: .6rem 0; color: var(--water); cursor: po
 #scheme .selected .ring { fill: var(--contour); }
 #scheme .selected .dot { fill: var(--paper); }
 #scheme .selected text { font-weight: 700; }
+#scheme.locating { height: 62vh; height: 62svh; }
+#scheme .me { pointer-events: none; }
+#scheme .me line { stroke: var(--water); stroke-width: 2.5; stroke-dasharray: 7 6; }
+#scheme .accuracy { fill: var(--water); fill-opacity: .13; }
+#scheme .me .body { fill: var(--water); stroke: var(--paper); stroke-width: 2.5; stroke-linejoin: round; }
+#scheme .stale line { stroke: var(--soft); }
+#scheme .stale .accuracy, #scheme .me.stale .body { fill: var(--soft); }
+#scheme-me { margin-top: .5rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+#locate[aria-pressed="true"] { background: var(--water); color: #fff; }
 #scheme .scale rect { fill: var(--paper); fill-opacity: .9; }
 #scheme .scale path { fill: none; stroke: var(--ink); stroke-width: 1.8; }
 .zoom button { min-width: 2.75rem; }
@@ -172,6 +210,12 @@ ol { display: grid; gap: .4rem; margin-bottom: 1rem; padding-left: 1.4rem; }
 dialog { width: min(26rem, calc(100vw - 2rem)); padding: 1.25rem; border: 2px solid var(--water); border-radius: .3rem; background: var(--paper); color: var(--ink); }
 dialog::backdrop { background: rgb(20 38 46 / .5); }
 #access-form { display: grid; gap: .75rem; }
+#about p { margin-top: .5rem; }
+#about .made-by { font-weight: 600; }
+.facts { display: grid; gap: .35rem; margin: 1rem 0; }
+.facts div { display: grid; grid-template-columns: 7rem 1fr; }
+.facts dt { color: var(--soft); }
+.facts dd { margin: 0; }
 .secret { -webkit-text-security: disc; }
 
 #toast {
@@ -194,9 +238,16 @@ dialog::backdrop { background: rgb(20 38 46 / .5); }
   #output { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: start; }
   .aside { position: sticky; top: 1rem; }
 }
+@media (max-width: 40rem) {
+  #base-status { order: 1; flex-basis: 100%; }
+  #install { order: 2; }
+}
 @media (max-width: 30rem) {
   .point .buttons > * { flex: 1 1 0; padding-inline: .5rem; line-height: 1.2; }
   .point .buttons > a { flex-basis: 100%; }
+  .near-head span { flex-basis: 100%; }
+  .near-head button { flex: 1; padding-inline: .3rem; }
+  .near-head { width: 100%; }
   .export h3 { flex-basis: 100%; }
   .search-line button { padding-inline: 1rem; }
 }

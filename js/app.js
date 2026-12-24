@@ -1,9 +1,14 @@
 import { baseToText, checkBase, emptyBase } from './base.js';
-import { convertLocal, formatDegrees, formatMeters, parseNumber } from './calc.js';
-import { coordinatesText, googleLink, listHtml, listText, tableHtml, toGpx, toKml, toXlsx } from './export.js';
-import { drawScheme, fitView } from './scheme.js';
+import { convertLocal, formatDegrees, formatMeters, parseNumber, wayTo, wgs84ToCk42 } from './calc.js';
+import {
+  androidPointLink, coordinatesText, googleLink, listHtml, listText, tableHtml, toGpx, toKml, toXlsx,
+} from './export.js';
+import { distanceText, facing, gpsNote, isStale, setupGps, trackDevice } from './gps.js';
+import { drawMe, drawScheme, fitView, followView } from './scheme.js';
 import { openStorage } from './storage.js';
-import { findWell, identityKey, matchingWells, readWells, splitQuery, withoutSpaces } from './wells.js';
+import {
+  directionName, filterText, findWell, identityKey, matchingWells, nearbyWells, readWells, splitQuery, wellFilter, withoutSpaces,
+} from './wells.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -11,10 +16,11 @@ const $ = (id) => document.getElementById(id);
 
 const storage = openStorage();
 document.documentElement.dataset.device = storage.phone ? 'phone' : 'computer';
+const android = storage.phone && /Android/.test(navigator.userAgent);
 let base = emptyBase();
 
 // Личный список «Результат» хранится в браузере и в общую базу не попадает.
-// Точка: { id, number, x, y, fromBase } — местные X/Y.
+// Точка: { id, number, x, y, fromBase } — местные X/Y; у точек из базы ещё filterFrom, filterTo.
 const LIST_KEY = 'координаты-скважин';
 let points = [];
 try {
@@ -32,14 +38,14 @@ function savePoints() {
   }
 }
 
-/** Принимает новое состояние базы; у точек из базы обновляет координаты. */
+/** Принимает новое состояние базы; у точек из базы обновляет координаты и фильтр. */
 function useBase(next) {
   if (next === base) return;
   base = next;
   const wells = new Map(base.wells.map((well) => [identityKey(well.number), well]));
   points = points.map((point) => {
     const well = point.fromBase && wells.get(identityKey(point.number));
-    return well ? { ...point, number: well.number, x: well.x, y: well.y } : point;
+    return well ? { ...fromBase(well), id: point.id } : point;
   });
   savePoints();
   render();
@@ -118,6 +124,7 @@ async function saveFile(name, data, type) {
 
 /* ---------- Точки ---------- */
 
+const scheme = $('scheme');
 let selected = null;
 let view = null; // вид схемы; null — показать все точки
 
@@ -128,6 +135,10 @@ function convertPoint(point) {
     return { ...point, problem: error.message };
   }
 }
+
+/** Ссылка-кнопка в Google Карты: на Android открывает приложение, иначе — новую страницу. */
+const mapsButton = (point) =>
+  el('a', { className: 'button primary', href: (android ? androidPointLink : googleLink)(point), target: android ? '' : '_blank', rel: 'noopener noreferrer' }, 'Открыть в Google Картах');
 
 const goodPoints = () => points.map(convertPoint).filter((point) => !point.problem);
 
@@ -150,6 +161,104 @@ function select(id, scroll = true) {
   if (scroll) $('points').querySelector('.selected')?.scrollIntoView({ block: 'nearest' });
 }
 
+const NO_DATA = 'нет данных';
+// Вкладки карточки. text — что копируется; unit — подпись к значению; у координат свой вид.
+const TABS = [
+  { id: 'place', title: 'Координаты', copyTitle: 'Копировать координаты', done: 'Координаты скопированы', list: 'координаты', text: coordinatesText },
+  { id: 'filter', title: 'Фильтр', copyTitle: 'Копировать фильтр', done: 'Фильтр скопирован', list: 'фильтр', unit: 'От и до, м', text: filterText },
+];
+let tab = TABS[0]; // одна на все карточки: её же копирует «Копировать список»
+
+/** Выполняет действие, которое заново рисует карточки: карточка id и список в ней остаются на своём месте экрана. */
+function keepPlace(id, action) {
+  const card = () => [...$('points').children].find((item) => item.dataset.id === id);
+  const top = card().getBoundingClientRect().top;
+  const scrolled = card().querySelector('.near-list')?.scrollTop;
+  action();
+  if (scrolled && card().querySelector('.near-list')) card().querySelector('.near-list').scrollTop = scrolled;
+  scrollBy(0, card().getBoundingClientRect().top - top);
+  return card();
+}
+
+/** Переключает вкладку у всех карточек. */
+function openTab(next, id) {
+  const card = keepPlace(id, () => {
+    tab = next;
+    renderPoints();
+  });
+  card.querySelector('[aria-selected="true"]').focus({ preventScroll: true });
+}
+
+function pointTabs(point) {
+  const buttons = TABS.map((item) => {
+    const button = el('button', { type: 'button', id: `tab-${item.id}-${point.id}`, tabIndex: item === tab ? 0 : -1, onclick: () => openTab(item, point.id) }, item.title);
+    button.setAttribute('role', 'tab');
+    button.setAttribute('aria-selected', item === tab);
+    button.setAttribute('aria-controls', `panel-${point.id}`);
+    return button;
+  });
+  const list = el('div', { className: 'tabs', onkeydown: (event) => {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    openTab(TABS[(TABS.indexOf(tab) + step + TABS.length) % TABS.length], point.id);
+  } }, ...buttons);
+  list.setAttribute('role', 'tablist');
+  list.setAttribute('aria-label', `Скважина ${point.number}`);
+  return list;
+}
+
+const RADII = [25, 50, 100]; // метры, выбор пользователя
+let near = { id: null, radius: 50 }; // у какой карточки открыты «Скважины рядом»
+
+function showNear(change, id, focus) {
+  const card = keepPlace(id, () => {
+    near = { ...near, ...change };
+    renderPoints();
+  });
+  if (change.radius && card.querySelector('.near-list')) card.querySelector('.near-list').scrollTop = 0;
+  card.querySelector(focus).focus({ preventScroll: true });
+}
+
+function nearPanel(point) {
+  const found = nearbyWells(base.wells, point, near.radius);
+  const listed = new Set(points.filter((other) => other.fromBase).map((other) => identityKey(other.number)));
+  const fresh = found.filter(({ well }) => !listed.has(identityKey(well.number)));
+  const add = (items) => {
+    const card = keepPlace(point.id, () => {
+      addPoints(items.map(({ well }) => fromBase(well)));
+      select(point.id, false);
+    });
+    card.querySelector('.near-toggle').focus({ preventScroll: true });
+    toast(items.length === 1 ? `${items[0].well.number} добавлена в список` : `Добавлено в список: ${wellsCount(items.length)}`);
+  };
+
+  const radii = RADII.map((radius) => {
+    const button = el('button', { type: 'button', onclick: () => showNear({ radius }, point.id, '[aria-pressed="true"]') }, `${radius} м`);
+    button.setAttribute('aria-pressed', radius === near.radius);
+    return button;
+  });
+  const rows = found.map((item) => {
+    const { well, distance, direction } = item;
+    const place = direction ? `${distance.toFixed(1)} м, ${direction}` : 'на том же месте';
+    const filter = filterText(well);
+    const button = el('button', { type: 'button', className: 'quiet', onclick: () => add([item]) }, 'Добавить');
+    button.setAttribute('aria-label', `Добавить ${well.number} в список`);
+    return el('li', {},
+      el('div', {}, el('strong', {}, well.number), el('span', {}, place), el('span', {}, filter ? `фильтр ${filter}` : 'фильтр: нет данных')),
+      listed.has(identityKey(well.number)) ? el('span', { className: 'hint' }, 'уже в списке') : button);
+  });
+
+  const panel = el('div', { className: 'near' },
+    el('div', { className: 'near-head' }, el('span', {}, 'В радиусе'), ...radii),
+    el('p', {}, found.length ? `Рядом ${wellsCount(found.length)}, сначала ближние.` : `В радиусе ${near.radius} м других скважин в базе нет.`));
+  if (found.length) panel.append(el('ul', { className: 'near-list', tabIndex: 0 }, ...rows));
+  if (fresh.length > 1) panel.append(el('button', { type: 'button', onclick: () => add(fresh) }, `Добавить все в список: ${fresh.length}`));
+  return panel;
+}
+
+const openGps = setupGps($);
+
 function pointItem(point) {
   const remove = el('button', { type: 'button', className: 'quiet', onclick: () => {
     points = points.filter((other) => other.id !== point.id);
@@ -164,23 +273,39 @@ function pointItem(point) {
       el('h3', {}, point.number, el('small', {}, point.fromBase ? 'из базы' : 'введена вручную')),
       remove));
   item.dataset.id = point.id;
-  if (point.problem) {
-    item.append(el('p', { className: 'problem' }, point.problem));
-    return item;
-  }
+  const panel = el('div', { id: `panel-${point.id}` });
+  panel.setAttribute('role', 'tabpanel');
+  panel.setAttribute('aria-labelledby', `tab-${tab.id}-${point.id}`);
+  item.append(pointTabs(point), panel);
 
   const value = (title, text, className = '') => el('div', { className }, el('dt', {}, title), el('dd', {}, text));
-  const open = el('a', { className: 'button primary', href: googleLink(point), target: '_blank', rel: 'noopener noreferrer' }, 'Открыть в Google Картах');
-  item.append(
-    el('dl', { className: 'values' },
-      value('Широта', formatDegrees(point.lat), 'wgs'),
-      value('Долгота', formatDegrees(point.lon), 'wgs'),
-      value('СК-42 X', formatMeters(point.ck42.x)),
-      value('СК-42 Y', formatMeters(point.ck42.y))),
-    el('div', { className: 'buttons' },
-      open,
-      el('button', { type: 'button', onclick: () => copy(coordinatesText(point), 'Координаты скопированы') }, 'Копировать координаты'),
-      el('button', { type: 'button', onclick: () => copy(point.number, 'Номер скопирован') }, 'Копировать номер')));
+  const copyValue = () => el('button', { type: 'button', onclick: () => copy(tab.text(point), tab.done) }, tab.copyTitle);
+  const copyNumber = el('button', { type: 'button', onclick: () => copy(point.number, 'Номер скопирован') }, 'Копировать номер');
+  if (tab !== TABS[0]) {
+    const text = tab.text(point);
+    panel.append(
+      el('dl', { className: 'values single' }, value(tab.unit, text || (point.fromBase ? NO_DATA : `${NO_DATA}, точка введена вручную`), text ? 'wgs' : '')),
+      el('div', { className: 'buttons' }, ...(text ? [copyValue()] : []), copyNumber));
+  } else if (point.problem) panel.append(el('p', { className: 'problem' }, point.problem));
+  else {
+    panel.append(
+      el('dl', { className: 'values' },
+        value('Широта', formatDegrees(point.lat), 'wgs'),
+        value('Долгота', formatDegrees(point.lon), 'wgs'),
+        value('СК-42 X', formatMeters(point.ck42.x)),
+        value('СК-42 Y', formatMeters(point.ck42.y))),
+      el('div', { className: 'buttons' }, mapsButton(point), copyValue(), copyNumber));
+  }
+  if (storage.phone && !point.problem) {
+    panel.querySelector('.buttons').append(el('button', { type: 'button', onclick: () => openGps(point) }, 'Дойти по GPS'));
+  }
+  if (base.wells.length) {
+    const opened = near.id === point.id;
+    const toggle = el('button', { type: 'button', className: 'near-toggle', onclick: () => showNear({ id: opened ? null : point.id }, point.id, '.near-toggle') }, 'Скважины рядом');
+    toggle.setAttribute('aria-expanded', opened);
+    (panel.querySelector('.buttons') ?? panel).append(toggle);
+    if (opened) item.append(nearPanel(point));
+  }
   item.addEventListener('click', (event) => {
     if (!event.target.closest('button, a')) select(point.id, false);
   });
@@ -190,15 +315,155 @@ function pointItem(point) {
 /* ---------- Вывод на экран ---------- */
 
 function renderScheme() {
-  const svg = $('scheme');
+  const svg = scheme;
   const shown = goodPoints();
-  if ($('output').hidden || !shown.length) return svg.replaceChildren();
-  const { width, height } = svg.getBoundingClientRect();
-  const hiddenLabels = drawScheme(svg, shown, view ?? fitView(shown, width, height), { selected, onSelect: select });
-  svg.classList.toggle('zoomed', view !== null);
+  if ($('output').hidden || !shown.length) {
+    stopLocate();
+    return svg.replaceChildren();
+  }
+  drawnView = currentView(shown);
+  drawnMe = me;
+  // Пока человек идёт по схеме, страница к карточке не перескакивает.
+  const hiddenLabels = drawScheme(svg, shown, drawnView, { selected, onSelect: (id) => select(id, !tracker) });
+  drawMe(svg, drawnView, me, targetPoint(shown).ck42);
+  svg.classList.toggle('zoomed', view !== null || following());
+  if (tracker) showWay(shown);
   $('scheme-note').textContent = hiddenLabels
     ? `Не поместились подписи: ${hiddenLabels}. Приблизьте схему или нажмите на точку.`
-    : 'Север вверху. Нажмите на точку, чтобы найти её в списке.';
+    : `Север вверху. Нажмите на точку, ${tracker ? 'чтобы идти к ней' : 'чтобы найти её в списке'}.`;
+}
+
+/* ---------- «Где я»: место телефона на схеме ---------- */
+
+let tracker = null; // слежение за GPS и компасом; null — выключено
+let me = null; // человек, как он сейчас нарисован: { x, y, accuracy, heading, stale }, X и Y в СК-42
+let follow = false; // схема движется вместе с человеком
+let followScale = null; // масштаб, выбранный кнопками; null — подбирается по расстоянию до скважины
+let moving = false;
+let drawnView = null;
+let drawnMe = null; // где был человек, когда рисовали всю схему
+let pressing = false; // палец на схеме: перерисовка сорвала бы нажатие на точку
+let frame = 0;
+let frameTime = 0;
+
+const following = () => follow && me !== null;
+
+/** Последнее место GPS в СК-42; null — места ещё нет или оно вне зоны схемы. */
+function gpsSpot() {
+  const place = tracker?.state.place;
+  if (!place) return null;
+  if (place.ck42 === undefined) place.ck42 = wgs84ToCk42(place);
+  return place.ck42;
+}
+
+/** Куда идёт человек: выбранная скважина, а если не выбрана — ближайшая. */
+function targetPoint(shown) {
+  const spot = gpsSpot();
+  const away = ({ ck42 }) => (spot ? Math.hypot(ck42.x - spot.x, ck42.y - spot.y) : 0);
+  return shown.find(({ id }) => id === selected) ?? shown.reduce((best, point) => (away(point) < away(best) ? point : best));
+}
+
+function currentView(shown = goodPoints()) {
+  const { width, height } = scheme.getBoundingClientRect();
+  return following() ? followView(me, targetPoint(shown).ck42, width, height, followScale) : view ?? fitView(shown, width, height);
+}
+
+function showLocate() {
+  $('locate').setAttribute('aria-pressed', Boolean(tracker) && follow);
+  $('locate').textContent = tracker && !follow ? 'Ко мне' : 'Где я';
+  $('scheme-me').hidden = !tracker;
+  scheme.classList.toggle('locating', Boolean(tracker));
+}
+
+function stopLocate() {
+  if (!tracker) return;
+  tracker.stop();
+  cancelAnimationFrame(frame);
+  tracker = me = drawnMe = view = null;
+  frame = 0;
+  follow = false;
+  showLocate();
+}
+
+/** Пояснение под схемой: до какой скважины идём, сколько осталось, точность. */
+function showWay(shown) {
+  const { place } = tracker.state;
+  const target = targetPoint(shown);
+  const way = place && wayTo(place, target);
+  const parts = [];
+  if (way) parts.push(`До ${target.number}: ${distanceText(way.distance)}, ${directionName(way.bearing)}. Точность GPS ±${Math.ceil(place.accuracy)} м.`);
+  if (place && !gpsSpot()) parts.push('Вы слишком далеко, на схеме вас не видно.');
+  parts.push(gpsNote(tracker.state, way));
+  const text = parts.filter(Boolean).join(' ');
+  if ($('scheme-me').textContent !== text) $('scheme-me').textContent = text;
+}
+
+const SMOOTH = 120; // мс: за треть секунды стрелка плавно доходит до нового места
+const MANY_POINTS = 100; // длинный список перерисовывать на каждый кадр тяжело: схема сдвигается сразу
+
+/** Один кадр: придвигает стрелку к последнему месту GPS. Повторяется, пока она не дошла. */
+function moveMe(time) {
+  frame = 0;
+  const { place } = tracker.state;
+  const spot = gpsSpot();
+  const shown = goodPoints();
+  let settled = true;
+  if (!spot) {
+    const lost = me !== null;
+    me = null;
+    if (lost) renderScheme(); // дальше показываем все скважины, а не место, где человек был
+  } else {
+    const face = facing(tracker.state, moving);
+    moving = face.moving;
+    const first = !me;
+    const jump = first || shown.length > MANY_POINTS || Math.hypot(spot.x - me.x, spot.y - me.y) > 200;
+    const passed = time - frameTime < 100 ? time - frameTime : 16; // после паузы начинаем плавно, а не рывком
+    const part = 1 - Math.exp(-passed / SMOOTH);
+    const near = (from, to, limit) => (Math.abs(to - from) < limit ? to : from + (to - from) * part);
+    const turn = face.heading === null || first || me.heading === null ? null : ((((face.heading - me.heading) % 360) + 540) % 360) - 180;
+    me = {
+      x: jump ? spot.x : near(me.x, spot.x, 0.01),
+      y: jump ? spot.y : near(me.y, spot.y, 0.01),
+      heading: turn === null ? face.heading : near(me.heading, me.heading + turn, 0.5),
+      accuracy: place.accuracy,
+      stale: isStale(place),
+    };
+    settled = me.x === spot.x && me.y === spot.y && (turn === null || Math.abs(turn) < 0.5);
+  }
+  frameTime = time;
+
+  const shift = me && drawnMe ? Math.hypot(me.x - drawnMe.x, me.y - drawnMe.y) * drawnView.scale : Infinity;
+  if (pressing) settled = settled && !follow;
+  else if (follow && me && shift > 0.3) renderScheme();
+  else drawMe(scheme, drawnView, me, targetPoint(shown).ck42);
+  if (!settled) nextFrame();
+}
+function nextFrame() {
+  if (!tracker || frame) return;
+  frame = requestAnimationFrame(moveMe);
+}
+
+$('locate').addEventListener('click', () => {
+  if (tracker && follow) {
+    stopLocate();
+    return renderScheme();
+  }
+  follow = true;
+  followScale = null;
+  if (!tracker) {
+    tracker = trackDevice(() => {
+      showWay(goodPoints());
+      nextFrame();
+    });
+  }
+  showLocate();
+  renderScheme();
+  $('scheme-title').scrollIntoView({ block: 'start' });
+});
+
+function renderPoints() {
+  $('points').replaceChildren(...points.map((point) => pointItem(convertPoint(point))));
+  $('copy-list').textContent = `Копировать список: ${tab.list}`;
 }
 
 const dateTime = (iso) => new Date(iso).toLocaleString('ru-RU', { dateStyle: 'short', timeStyle: 'short' });
@@ -209,6 +474,7 @@ function render() {
   $('base-status').textContent = filled
     ? `В базе ${wellsCount(wells.length)}${updated ? `, последнее изменение ${dateTime(updated)}` : ''}`
     : '';
+  $('about-base').textContent = filled ? `${wellsCount(wells.length)}${updated ? `, изменена ${dateTime(updated)}` : ''}` : 'пока пустая';
   $('need-wells').hidden = filled;
   $('need-offsets').hidden = Boolean(offsets) || !filled;
   $('search').hidden = !filled || !offsets;
@@ -218,7 +484,7 @@ function render() {
   $('base-export').hidden = !filled;
 
   $('output').hidden = !points.length;
-  $('points').replaceChildren(...points.map((point) => pointItem(convertPoint(point))));
+  renderPoints();
 
   $('common-map').hidden = storage.phone && !mapLink;
   $('map-open').hidden = !mapLink;
@@ -231,7 +497,7 @@ function render() {
 
 /* ---------- Поиск ---------- */
 
-const fromBase = ({ number, x, y }) => ({ number, x, y, fromBase: true });
+const fromBase = ({ number, x, y, ...rest }) => ({ number, x, y, ...wellFilter(rest), fromBase: true });
 
 /** Номера, которых нет в базе, и кнопка, чтобы скопировать их для выяснения. Возвращает функцию «номер выяснен». */
 function showMissing(numbers) {
@@ -344,6 +610,9 @@ $('manual-form').addEventListener('submit', (event) => {
   event.target.reset();
 });
 
+$('about-open').addEventListener('click', () => $('about').showModal());
+$('about-close').addEventListener('click', () => $('about').close());
+
 /* ---------- Доступ по паролю (только компьютер) ---------- */
 
 let afterAccess = null;
@@ -422,7 +691,23 @@ $('report-close').addEventListener('click', closeReport);
 const foldedList = (title, items, open = false) =>
   el('details', { open }, el('summary', {}, title), el('ul', { className: 'long-list' }, ...items.map((item) => el('li', {}, item))));
 
-function conflictsForm(conflicts) {
+const placeText = ({ x, y }) => `X ${formatMeters(x)}, Y ${formatMeters(y)}`;
+
+// Два вида расхождений с базой: координаты и фильтр.
+const PLACE_CONFLICTS = {
+  title: 'Другие координаты',
+  hint: 'В базе остались прежние X и Y. Отметьте скважины, для которых нужно взять значения из файла.',
+  failure: 'Координаты не обновлены.',
+  text: placeText,
+};
+const FILTER_CONFLICTS = {
+  title: 'Другой фильтр',
+  hint: 'В базе остались прежние значения. Отметьте скважины, для которых нужно взять значения из файла.',
+  failure: 'Фильтр не обновлён.',
+  text: filterText,
+};
+
+function conflictsForm(conflicts, kind) {
   const form = el('form', {});
   const boxes = conflicts.map((conflict) => {
     const box = el('input', { type: 'checkbox' });
@@ -434,13 +719,12 @@ function conflictsForm(conflicts) {
     });
     return box;
   });
-  const place = (x, y) => `X ${formatMeters(x)}, Y ${formatMeters(y)}`;
   const rows = conflicts.map((c, i) =>
     el('li', {}, el('label', { className: 'conflict' }, boxes[i],
       el('span', {},
-        el('strong', {}, c.number), `, разница ${c.distance.toFixed(3)} м`,
-        el('span', { className: 'old' }, `в базе: ${place(c.oldX, c.oldY)}`),
-        el('span', {}, `в файле: ${place(c.x, c.y)}`)))));
+        el('strong', {}, c.number), c.distance === undefined ? '' : `, разница ${c.distance.toFixed(3)} м`,
+        el('span', { className: 'old' }, `в базе: ${kind.text(c.old)}`),
+        el('span', {}, `в файле: ${kind.text(c.next)}`)))));
   const all = el('button', { type: 'button', className: 'quiet', onclick: () => {
     const taken = new Set();
     boxes.forEach((box, i) => {
@@ -449,16 +733,16 @@ function conflictsForm(conflicts) {
     });
   } }, 'Отметить все');
   form.append(
-    el('h3', {}, `Другие координаты: ${conflicts.length}`),
-    el('p', {}, 'В базе остались прежние X и Y. Отметьте скважины, для которых нужно взять значения из файла.'),
+    el('h3', {}, `${kind.title}: ${conflicts.length}`),
+    el('p', {}, kind.hint),
     el('ul', { className: 'long-list conflicts' }, ...rows),
     el('div', { className: 'buttons' }, el('button', { type: 'submit', className: 'primary' }, 'Обновить отмеченные'), all));
   const update = async (chosen) => {
-    const report = await withBase(() => storage.update(chosen), 'Координаты не обновлены.');
+    const report = await withBase(() => storage.update(chosen), kind.failure);
     if (!report) return;
     const done = new Set(chosen);
     const rest = conflicts.filter((conflict) => !done.has(conflict) && !report.updated.includes(conflict.number));
-    if (rest.length) form.replaceWith(conflictsForm(rest));
+    if (rest.length) form.replaceWith(conflictsForm(rest, kind));
     else form.remove();
     if (report.stale.length) showMessage(`Не обновлены, их уже изменил кто-то другой: ${report.stale.join(', ')}. Загрузите файл ещё раз.`, 'error');
     toast(`Обновлено: ${wellsCount(report.updated.length)}`);
@@ -474,15 +758,23 @@ function conflictsForm(conflicts) {
 
 const SHORT_LIST = 10; // длинные списки сначала свёрнуты
 
-function showReport(fileName, { added, same, conflicts, twins }, errors, cleaned) {
+function showReport(fileName, { added, filled, same, conflicts, filterConflicts, twins }, { errors = [], cleaned = [], notes = [], absent = [] }) {
   const line = (name, value) => el('div', {}, el('dt', {}, name), el('dd', {}, String(value)));
   const body = [
     el('p', {}, fileName),
     el('dl', { className: 'totals' },
       line('Добавлено', added.length), line('Уже были', same),
-      line('Другие координаты', conflicts.length), line('Не вошли в базу', errors.length)),
+      line('Дополнены фильтром', filled.length),
+      line('Другие координаты', conflicts.length), line('Другой фильтр', filterConflicts.length),
+      line('Не вошли в базу', errors.length)),
   ];
-  if (conflicts.length) body.push(conflictsForm(conflicts));
+  if (absent.length) body.push(el('p', { className: 'problem' }, `В файле нет столбцов: ${absent.map((title) => `«${title}»`).join(', ')}. Эти данные не загружены.`));
+  if (conflicts.length) body.push(conflictsForm(conflicts, PLACE_CONFLICTS));
+  if (filterConflicts.length) body.push(conflictsForm(filterConflicts, FILTER_CONFLICTS));
+  if (notes.length) {
+    body.push(foldedList(`Скважина взята, но фильтр в файле с ошибкой: ${notes.length}`,
+      notes.map(({ row, number, message }) => `строка ${row}, «${number}»: ${message}`), notes.length <= SHORT_LIST));
+  }
   if (errors.length) {
     body.push(foldedList(`Не вошли в базу, нет координат или номера: ${errors.length}`,
       errors.map(({ row, number, message }) => `строка ${row}${number ? `, «${number}»` : ''}: ${message}`), errors.length <= SHORT_LIST));
@@ -513,15 +805,13 @@ function onFile(className, handle) {
       const [file] = input.files;
       if (file) {
         closeReport();
-        let errors = [];
-        let cleaned = [];
+        let remarks = {};
         const report = await withBase(async () => {
-          const { errors: bad = [], cleaned: fixed = [], ...data } = await handle(file);
-          errors = bad;
-          cleaned = fixed;
+          const { data, ...rest } = await handle(file);
+          remarks = rest;
           return storage.merge(data);
         }, `Файл «${file.name}» не загружен.`);
-        if (report) showReport(file.name, report, errors, cleaned);
+        if (report) showReport(file.name, report, remarks);
       }
       input.value = '';
     });
@@ -529,9 +819,9 @@ function onFile(className, handle) {
 }
 
 onFile('excel-input', async (file) => {
-  const { wells, errors, cleaned } = await readWells(await file.arrayBuffer());
-  if (!wells.length && !errors.length) throw new Error('В нём нет ни одной скважины.');
-  return { wells: wells.map(({ number, x, y }) => ({ number, x, y })), errors, cleaned };
+  const { wells, ...remarks } = await readWells(await file.arrayBuffer());
+  if (!wells.length && !remarks.errors.length) throw new Error('В нём нет ни одной скважины.');
+  return { data: { wells: wells.map(({ row, ...well }) => well) }, ...remarks };
 });
 
 async function readBaseFile(file) {
@@ -546,7 +836,7 @@ async function readBaseFile(file) {
 
 onFile('base-input', async (file) => {
   const { wells, offsets, mapLink } = await readBaseFile(file);
-  return { wells, offsets, mapLink };
+  return { data: { wells, offsets, mapLink } };
 });
 
 // Телефон — справочник: база целиком заменяется файлом с компьютера.
@@ -586,7 +876,7 @@ const EXPORTS = {
   kml: [toKml, 'application/vnd.google-earth.kml+xml'],
   gpx: [toGpx, 'application/gpx+xml'],
 };
-/** Точки без ошибок; о пропущенных сообщает. Сообщение о ненайденных номерах остаётся на экране. */
+/** Точки без ошибок пересчёта; о пропущенных сообщает. Сообщение о ненайденных номерах остаётся на экране. */
 let skippedNote;
 function pointsToShare() {
   skippedNote?.remove();
@@ -597,8 +887,10 @@ function pointsToShare() {
 }
 
 $('copy-list').addEventListener('click', () => {
-  const good = pointsToShare();
-  if (good.length) copy(listText(good), `Список скопирован: ${count(good.length, 'точка', 'точки', 'точек')}`, listHtml(good));
+  // Фильтру пересчёт координат не нужен, поэтому там копируются все скважины.
+  const good = tab === TABS[0] ? pointsToShare() : points;
+  const value = (point) => tab.text(point) || NO_DATA;
+  if (good.length) copy(listText(good, value), `Список скопирован (${tab.list}): ${count(good.length, 'точка', 'точки', 'точек')}`, listHtml(good, value));
 });
 
 for (const button of document.querySelectorAll('[data-export]')) {
@@ -637,37 +929,53 @@ $('map-form').addEventListener('submit', (event) => {
 
 /* ---------- Масштаб и перемещение схемы ---------- */
 
-const scheme = $('scheme');
-function currentView() {
-  const { width, height } = scheme.getBoundingClientRect();
-  return view ?? fitView(goodPoints(), width, height);
-}
 function zoom(factor) {
   if (!goodPoints().length) return;
   const now = currentView();
-  view = { ...now, scale: Math.min(Math.max(now.scale * factor, 1e-4), 1e3) };
+  const scale = Math.min(Math.max(now.scale * factor, 1e-4), 1e3);
+  if (following()) followScale = scale;
+  else view = { ...now, scale };
   renderScheme();
 }
 $('zoom-in').addEventListener('click', () => zoom(1.6));
 $('zoom-out').addEventListener('click', () => zoom(1 / 1.6));
 $('zoom-fit').addEventListener('click', () => {
-  view = null;
+  // Вместе с человеком, если он на схеме. Вид запоминается: иначе он менялся бы на каждом шаге.
+  const { width, height } = scheme.getBoundingClientRect();
+  view = me ? fitView([...goodPoints(), { ck42: me }], width, height) : null;
+  follow = false;
+  showLocate();
   renderScheme();
 });
 
 let drag = null;
 scheme.addEventListener('pointerdown', (event) => {
-  if (view && event.isPrimary) drag = { x: event.clientX, y: event.clientY, view };
+  if (!event.isPrimary) return;
+  pressing = true;
+  if (view || following()) drag = { x: event.clientX, y: event.clientY, view: currentView() };
 });
 addEventListener('pointermove', (event) => {
   if (!drag || !event.isPrimary) return;
   const right = event.clientX - drag.x;
   const down = event.clientY - drag.y;
   if (Math.hypot(right, down) < 4) return;
+  if (follow) {
+    follow = false;
+    showLocate();
+  }
   view = { ...drag.view, cy: drag.view.cy - right / drag.view.scale, cx: drag.view.cx + down / drag.view.scale };
   renderScheme();
 });
-for (const name of ['pointerup', 'pointercancel']) addEventListener(name, () => { drag = null; });
+for (const name of ['pointerup', 'pointercancel']) {
+  addEventListener(name, () => {
+    drag = null;
+    // Нажатие на точку приходит сразу после того, как палец поднят.
+    setTimeout(() => {
+      pressing = false;
+      nextFrame();
+    }, 50);
+  });
+}
 new ResizeObserver(renderScheme).observe(scheme);
 
 /* ---------- Запуск ---------- */

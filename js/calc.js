@@ -85,6 +85,41 @@ export function ck42ToWgs84(x, y) {
   return toWgs84(inverseGaussKruger(x, y));
 }
 
+/** Метры на север и на восток от одной точки WGS-84 до другой. Для расстояний до сотен километров. */
+function metersBetween(from, to) {
+  const lat = ((from.lat + to.lat) / 2) * DEG;
+  const w = 1 - WGS84.e2 * Math.sin(lat) ** 2;
+  const north = (to.lat - from.lat) * DEG * ((WGS84.a * (1 - WGS84.e2)) / w ** 1.5);
+  const east = (to.lon - from.lon) * DEG * (WGS84.a / Math.sqrt(w)) * Math.cos(lat);
+  return { north, east };
+}
+
+/** Расстояние (м) и направление (градусы от севера) между точками WGS-84. */
+export function wayTo(from, to) {
+  const { north, east } = metersBetween(from, to);
+  return { distance: Math.hypot(north, east), bearing: (Math.atan2(east, north) / DEG + 360) % 360 };
+}
+
+/**
+ * WGS-84 -> СК-42 { x, y } для места по GPS; null — точка вне зоны.
+ * Подбирает X и Y, которые проверенный прямой пересчёт переводит в эту точку, поэтому место сходится со скважинами.
+ */
+export function wgs84ToCk42(place) {
+  let x = place.lat * 111000;
+  let y = FALSE_EASTING + (place.lon - CENTRAL_MERIDIAN / DEG) * 111000 * Math.cos(place.lat * DEG);
+  try {
+    for (let i = 0; i < 20; i++) {
+      const { north, east } = metersBetween(ck42ToWgs84(x, y), place);
+      x += north;
+      y += east;
+      if (Math.hypot(north, east) < 1e-6) return { x, y };
+    }
+  } catch {
+    // Вне зоны 12.
+  }
+  return null;
+}
+
 /** Проверяет смещения { dX, dY }; возвращает их числами или бросает понятную ошибку. */
 export function checkOffsets(offsets) {
   const dX = parseNumber(offsets?.dX);
