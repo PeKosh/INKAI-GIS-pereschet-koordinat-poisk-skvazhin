@@ -459,10 +459,10 @@ $('locate').addEventListener('click', () => {
   }
   showLocate();
   renderScheme();
-  if (!full()) $('scheme-title').scrollIntoView({ block: 'start' });
+  if (!full()) $('scheme-box').scrollIntoView({ block: 'start' });
 });
 
-$('to-scheme').addEventListener('click', () => $('scheme-title').scrollIntoView({ block: 'start' }));
+$('to-scheme').addEventListener('click', () => $('scheme-box').scrollIntoView({ block: 'start' }));
 
 function renderPoints() {
   $('points').replaceChildren(...points.map((point) => pointItem(convertPoint(point))));

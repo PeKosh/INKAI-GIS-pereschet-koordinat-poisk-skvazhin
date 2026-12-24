@@ -278,3 +278,76 @@ dialog::backdrop { background: rgb(20 38 46 / .5); }
   .search-line button { padding-inline: 1rem; }
 }
 @media (prefers-reduced-motion: reduce) { #toast { transition: none; } }
+
+/* Оформление (1.10): шапка с логотипами, скруглённые карточки, объёмные кнопки. */
+html { overflow-x: clip; } /* шапка тянется на всю ширину окна, полоса прокрутки не должна давать сдвиг вбок */
+header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .5rem .75rem;
+  margin: calc(-1 * max(1rem, env(safe-area-inset-top))) calc(50% - 50vw) var(--gap);
+  margin-bottom: var(--gap);
+  padding: max(.9rem, env(safe-area-inset-top)) max(1rem, calc(50vw - 38rem)) .9rem;
+  background: var(--paper);
+  border-bottom: 3px solid #122c4f;
+}
+header .inkai { grid-column: 2; grid-row: 1; width: auto; height: 3.6rem; }
+header h1 { grid-column: 1; grid-row: 1; display: flex; align-items: center; gap: .6rem; min-width: 0; }
+header h1 .wn { width: 3.6rem; height: 3.6rem; }
+header h1 .wordmark { width: auto; min-width: 0; height: 3.6rem; }
+header #base-status { grid-column: 1; grid-row: 2; font-size: .875rem; }
+header #about-open { grid-column: 2; grid-row: 2; justify-self: end; min-height: 1.8rem; font-size: .875rem; }
+header #install { grid-column: 1 / -1; }
+
+button, .button, input, textarea { border-radius: .65rem; }
+.point { border-radius: 1rem; box-shadow: 0 2px 10px rgb(20 38 46 / .09); }
+.point .values:not(.single) { max-width: none; margin-inline: -.5rem; padding: .6rem .5rem; border-radius: .65rem; background: #f2f6ee; }
+.sheet { overflow: hidden; border: 1.5px solid var(--forest); border-radius: 1rem; box-shadow: 0 2px 10px rgb(20 38 46 / .09); }
+
+/* Объёмные кнопки: кромка снизу, при нажатии кнопка «проваливается». */
+button:not(.quiet, .tabs button), .button:not(.quiet) {
+  --edge: #9cc0da;
+  background: linear-gradient(#fff, #dcebf5);
+  box-shadow: inset 0 1px 0 #fff, 0 4px 0 var(--edge), 0 6px 9px rgb(20 38 46 / .09);
+  transform: translateY(-1px);
+  transition: transform .08s, box-shadow .08s;
+}
+button:not(.quiet, .tabs button):hover, .button:not(.quiet):hover { background: linear-gradient(#fff, #cde2f1); }
+button.primary:not(.quiet), .button.primary:not(.quiet) {
+  --edge: #5b8fb4;
+  background: linear-gradient(#1a79b4, #0a5080);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / .35), 0 4px 0 var(--edge), 0 6px 9px rgb(20 38 46 / .12);
+}
+button.primary:not(.quiet):hover, .button.primary:not(.quiet):hover { background: linear-gradient(#1d6fa3, #084469); }
+button:not(.quiet, .tabs button):active, .button:not(.quiet):active {
+  transform: translateY(3px);
+  box-shadow: inset 0 2px 4px rgb(20 38 46 / .25), 0 0 0 var(--edge);
+}
+.near-toggle[aria-expanded="true"]:not(.quiet), .near [aria-pressed="true"]:not(.quiet), #locate[aria-pressed="true"] {
+  background: var(--ink);
+  color: #fff;
+  box-shadow: inset 0 2px 5px rgb(0 0 0 / .4);
+  transform: translateY(2px);
+}
+/* Закреплённые кнопки «К схеме» и «В начало»: объём и прежний ободок цвета фона. */
+#to-scheme, #to-search { box-shadow: 0 4px 0 #9cc0da, 0 0 0 .3rem var(--ground); }
+.point .buttons, .near-head, .export, .zoom { row-gap: .75rem; }
+#scheme-box { scroll-margin-top: max(.6rem, env(safe-area-inset-top)); }
+
+@media (max-width: 40rem) {
+  header .inkai { grid-column: 1 / -1; grid-row: 1; justify-self: center; height: 4rem; margin-bottom: .3rem; }
+  header h1 { grid-column: 1 / -1; grid-row: 2; justify-content: center; }
+  header h1 .wn { width: 3.4rem; height: 3.4rem; }
+  header h1 .wordmark { height: 3.4rem; }
+  header #base-status, header #about-open { grid-row: 3; }
+}
+@media (max-width: 30rem) {
+  .point .buttons { display: grid; grid-template-columns: 1fr 1fr; }
+  .point .buttons > a { grid-column: 1 / -1; }
+  .point .buttons > * { min-width: 0; font-size: .9375rem; }
+  /* Последняя кнопка без пары — на всю ширину. Ссылка на карту занимает строку одна, поэтому с ней счёт сдвигается. */
+  .point .buttons:has(> a) > .near-toggle:nth-child(even),
+  .point .buttons:not(:has(> a)) > .near-toggle:nth-child(odd) { grid-column: 1 / -1; }
+}
+@media (prefers-reduced-motion: reduce) { button, .button { transition: none; } }

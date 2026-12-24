@@ -6,7 +6,7 @@
   <!-- Страница может обращаться только к своему адресу: данные никуда не уходят. -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
-  <meta name="theme-color" content="#e6efdf">
+  <meta name="theme-color" content="#ffffff">
   <title>WellNavi</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
@@ -16,7 +16,8 @@
 </head>
 <body class="loading">
   <header>
-    <h1>WellNavi</h1>
+    <img class="inkai" src="inkai.png" alt="Inkai" width="598" height="234">
+    <h1><img class="wn" src="wn.png" alt="" width="216" height="216"><img class="wordmark" src="wordmark.png" alt="WellNavi" width="1142" height="380"></h1>
     <p id="base-status"></p>
     <button id="install" type="button" hidden>Установить на телефон</button>
     <button id="about-open" class="quiet" type="button">О программе</button>
@@ -197,7 +198,7 @@
     <dl class="facts">
       <!-- Год и версию записывает «npm run version»: версия берётся из package.json. -->
       <div><dt>Год сборки</dt><dd id="build-year">2026</dd></div>
-      <div><dt>Версия</dt><dd id="app-version">1.9.1</dd></div>
+      <div><dt>Версия</dt><dd id="app-version">1.11</dd></div>
       <div><dt>База</dt><dd id="about-base"></dd></div>
     </dl>
     <div class="buttons">

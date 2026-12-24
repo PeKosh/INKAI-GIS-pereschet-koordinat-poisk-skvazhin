@@ -1,15 +1,19 @@
 // Телефон, работа без интернета: все файлы приложения сохраняются при первом открытии.
 // VERSION меняет команда «npm run version»; без неё телефоны не увидят обновление.
-const VERSION = 'a118086b48b0';
+const VERSION = '1380e8803cac';
 const FILES = [
   './',
   'index.html',
   'style.css',
   'manifest.webmanifest',
+  'inkai.png',
+  'wn.png',
+  'wordmark.png',
   'readme.pdf',
   'icons/icon-180.png',
   'icons/icon-192.png',
   'icons/icon-512.png',
+  'icons/icon-mask-512.png',
   'js/app.js',
   'js/base.js',
   'js/calc.js',
